@@ -20,11 +20,13 @@ export class DatabaseService {
 
   /**
    * Get all bookmarks with their main tweets
-   * Supports search filtering
+   * Supports search filtering and sorting
    */
   async getBookmarks(options: {
     search?: string;
     limit?: number;
+    sortBy?: 'bookmarkedAt' | 'createdAt';
+    sortOrder?: 'asc' | 'desc';
   } = {}): Promise<BookmarkWithTweet[]> {
     // Get all bookmarks
     const bookmarks = await this.bookmarksDb.find({});
@@ -52,11 +54,19 @@ export class DatabaseService {
       })
       .filter((item): item is BookmarkWithTweet => item !== null);
 
-    // Sort by bookmark date (newest first)
-    results.sort((a, b) =>
-      new Date(b.bookmark.bookmarkedAt).getTime() -
-      new Date(a.bookmark.bookmarkedAt).getTime()
-    );
+    // Sort by bookmark date or tweet date
+    const sortByField = options.sortBy || 'bookmarkedAt';
+    const sortMultiplier = options.sortOrder === 'asc' ? 1 : -1;
+
+    results.sort((a, b) => {
+      const aDate = sortByField === 'bookmarkedAt'
+        ? new Date(a.bookmark.bookmarkedAt)
+        : new Date(a.mainTweet.metadata.createdAt);
+      const bDate = sortByField === 'bookmarkedAt'
+        ? new Date(b.bookmark.bookmarkedAt)
+        : new Date(b.mainTweet.metadata.createdAt);
+      return sortMultiplier * (aDate.getTime() - bDate.getTime());
+    });
 
     // Apply limit if provided
     if (options.limit && options.limit > 0) {

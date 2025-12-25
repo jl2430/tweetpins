@@ -31,8 +31,12 @@ apiClient.interceptors.response.use(
 
 // API endpoints
 export const bookmarksApi = {
-  getAll: async (search?: string) => {
-    const params = search ? { search } : undefined;
+  getAll: async (search?: string, sortBy?: string, sortOrder?: string) => {
+    const params: Record<string, string> = {};
+    if (search) params.search = search;
+    if (sortBy) params.sortBy = sortBy;
+    if (sortOrder) params.sortOrder = sortOrder;
+
     const response = await apiClient.get('/bookmarks', { params });
     return response.data;
   },

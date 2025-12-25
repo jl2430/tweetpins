@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { bookmarksApi } from '../services/api';
 
-export function useBookmarks(search?: string) {
+export function useBookmarks(search?: string, sortBy?: string, sortOrder?: string) {
   return useQuery({
-    queryKey: ['bookmarks', search],
-    queryFn: () => bookmarksApi.getAll(search),
+    queryKey: ['bookmarks', search, sortBy, sortOrder],
+    queryFn: () => bookmarksApi.getAll(search, sortBy, sortOrder),
   });
 }
 

@@ -4,6 +4,8 @@ import { getDatabase } from '../services/database';
 interface BookmarksQuery {
   search?: string;
   limit?: string;
+  sortBy?: 'bookmarkedAt' | 'createdAt';
+  sortOrder?: 'asc' | 'desc';
 }
 
 interface BookmarkParams {
@@ -18,11 +20,13 @@ export async function bookmarkRoutes(fastify: FastifyInstance) {
     '/bookmarks',
     async (request: FastifyRequest<{ Querystring: BookmarksQuery }>, reply: FastifyReply) => {
       try {
-        const { search, limit } = request.query;
+        const { search, limit, sortBy, sortOrder } = request.query;
 
         const bookmarks = await db.getBookmarks({
           search,
           limit: limit ? parseInt(limit, 10) : undefined,
+          sortBy,
+          sortOrder,
         });
 
         return {
