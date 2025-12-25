@@ -32,6 +32,8 @@ npm run dev:web
 npm run extract
 ```
 
+> 主页默认排序已改为 **倒序**（`sortBy=bookmarkedAt&sortOrder=desc`）。
+
 ## 📁 项目结构
 
 ```
@@ -67,6 +69,7 @@ x-bookmark/
 - **书签列表页** (`/`)
   - 卡片式展示所有书签
   - 实时搜索（防抖处理）
+  - 支持排序：收藏顺序/发布时间 + 正序/倒序
   - 显示作者信息、推文内容、媒体缩略图
   - 互动数据（点赞、转发、回复、浏览量）
 
@@ -93,7 +96,7 @@ x-bookmark/
 - **TypeScript** - 类型安全
 
 ### 前端 (Web)
-- **React 18** - UI 框架
+- **React** - UI 框架
 - **TypeScript** - 类型安全
 - **Vite** - 构建工具
 - **React Router** - 路由管理
@@ -110,9 +113,18 @@ x-bookmark/
 | 端点 | 方法 | 描述 |
 |------|------|------|
 | `/stats` | GET | 获取统计信息 |
-| `/bookmarks` | GET | 获取书签列表 |
+| `/bookmarks` | GET | 获取书签列表（支持搜索/排序/limit） |
 | `/bookmarks?search=keyword` | GET | 搜索书签 |
 | `/bookmarks/:id` | GET | 获取书签详情 |
+
+### `/api/bookmarks` 查询参数
+
+- `search`: 关键字（匹配作者/内容）
+- `limit`: 返回条数上限（数字）
+- `sortBy`: `bookmarkedAt`（收藏顺序）或 `createdAt`（发布时间）
+- `sortOrder`: `asc` 或 `desc`
+
+> `sortBy=bookmarkedAt` 时会优先使用 X Bookmarks 时间线返回的 `entry.sortIndex` 排序，从而与 X 页面上的书签顺序一致。
 
 ### 示例请求
 
@@ -125,6 +137,9 @@ curl http://localhost:3001/api/bookmarks
 
 # 搜索书签
 curl http://localhost:3001/api/bookmarks?search=react
+
+# 按收藏顺序倒序（推荐，接近 X 的默认顺序）
+curl "http://localhost:3001/api/bookmarks?sortBy=bookmarkedAt&sortOrder=desc"
 
 # 获取单个书签详情
 curl http://localhost:3001/api/bookmarks/BOOKMARK_ID
@@ -222,6 +237,10 @@ kill -9 <PID>
 1. 确认 `data/` 目录存在
 2. 运行提取器：`npm run extract`
 3. 检查 `data/tweets.db` 和 `data/bookmarks.db` 文件是否有内容
+
+## ⚠️ 关于“收藏时间”显示
+
+UI 中的 `Bookmarked ...` 文案来源于 `Bookmark.bookmarkedAt` 字段，该字段目前更接近“本次采集时间/旧数据保留值”。书签列表的“收藏时间/收藏顺序”排序以 `sortIndex` 为准（与 X 的书签时间线顺序一致）。
 
 ## 🚧 后续迭代计划
 

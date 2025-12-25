@@ -29,13 +29,15 @@ import {
 export function parseBookmarksResponse(response: BookmarksResponse): {
   tweets: Tweet[];
   cursor: string | null;
+  sortIndexByTweetId: Record<string, string>;
 } {
   const tweets: Tweet[] = [];
   let cursor: string | null = null;
+  const sortIndexByTweetId: Record<string, string> = {};
 
   const instructions = response.data?.bookmark_timeline_v2?.timeline?.instructions;
   if (!instructions) {
-    return { tweets, cursor };
+    return { tweets, cursor, sortIndexByTweetId };
   }
 
   for (const instruction of instructions) {
@@ -52,20 +54,35 @@ export function parseBookmarksResponse(response: BookmarksResponse): {
         const tweet = parseTweetFromEntry(entry);
         if (tweet) {
           tweets.push(tweet);
+          if (entry.sortIndex) {
+            sortIndexByTweetId[tweet.id] = entry.sortIndex;
+          }
         }
       }
     }
 
     // Handle single entry in TimelineAddToModule instruction
     if (instruction.entry) {
+      // Cursor entries can appear here as well
+      if (
+        instruction.entry.content?.cursorType === 'Bottom' &&
+        instruction.entry.content?.value
+      ) {
+        cursor = instruction.entry.content.value;
+        continue;
+      }
+
       const tweet = parseTweetFromEntry(instruction.entry);
       if (tweet) {
         tweets.push(tweet);
+        if (instruction.entry.sortIndex) {
+          sortIndexByTweetId[tweet.id] = instruction.entry.sortIndex;
+        }
       }
     }
   }
 
-  return { tweets, cursor };
+  return { tweets, cursor, sortIndexByTweetId };
 }
 
 /**
@@ -375,8 +392,9 @@ export function extractAllTweetsFromBookmarks(
   mainTweets: Tweet[];
   quotedTweets: Tweet[];
   cursor: string | null;
+  sortIndexByTweetId: Record<string, string>;
 } {
-  const { tweets: mainTweets, cursor } = parseBookmarksResponse(response);
+  const { tweets: mainTweets, cursor, sortIndexByTweetId } = parseBookmarksResponse(response);
   const quotedTweets: Tweet[] = [];
   const visited = new Set<string>();
 
@@ -414,5 +432,5 @@ export function extractAllTweetsFromBookmarks(
     }
   }
 
-  return { mainTweets, quotedTweets, cursor };
+  return { mainTweets, quotedTweets, cursor, sortIndexByTweetId };
 }

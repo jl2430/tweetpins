@@ -7,7 +7,7 @@ import { Button } from '../ui/button';
 
 export function Header() {
   const { data: stats } = useStats();
-  const { theme, setTheme, resolvedTheme } = useTheme();
+  const { setTheme, resolvedTheme } = useTheme();
 
   const toggleTheme = () => {
     if (resolvedTheme === 'dark') {

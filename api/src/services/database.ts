@@ -2,6 +2,23 @@ import Datastore from 'nedb-promises';
 import path from 'path';
 import type { Tweet, Bookmark, BookmarkWithTweet, BookmarkDetail, StatsResponse } from '@x-bookmark/shared';
 
+function parseNumericStringToBigInt(value: unknown): bigint | null {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    return null;
+  }
+
+  try {
+    return BigInt(value);
+  } catch {
+    return null;
+  }
+}
+
+function compareBigInt(a: bigint, b: bigint): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 export class DatabaseService {
   private tweetsDb: Datastore<Tweet>;
   private bookmarksDb: Datastore<Bookmark>;
@@ -59,13 +76,45 @@ export class DatabaseService {
     const sortMultiplier = options.sortOrder === 'asc' ? 1 : -1;
 
     results.sort((a, b) => {
-      const aDate = sortByField === 'bookmarkedAt'
-        ? new Date(a.bookmark.bookmarkedAt)
-        : new Date(a.mainTweet.metadata.createdAt);
-      const bDate = sortByField === 'bookmarkedAt'
-        ? new Date(b.bookmark.bookmarkedAt)
-        : new Date(b.mainTweet.metadata.createdAt);
-      return sortMultiplier * (aDate.getTime() - bDate.getTime());
+      if (sortByField === 'bookmarkedAt') {
+        const aSortIndex = parseNumericStringToBigInt(a.bookmark.sortIndex);
+        const bSortIndex = parseNumericStringToBigInt(b.bookmark.sortIndex);
+
+        // Primary sort: timeline sortIndex (matches X bookmarks ordering).
+        if (aSortIndex !== null || bSortIndex !== null) {
+          if (aSortIndex === null) return 1;
+          if (bSortIndex === null) return -1;
+
+          const sortIndexDiff = compareBigInt(aSortIndex, bSortIndex);
+          if (sortIndexDiff !== 0) {
+            return sortMultiplier * sortIndexDiff;
+          }
+        }
+
+        // Fallback: bookmarkedAt (best-effort only; not always the real saved time)
+        const aDate = new Date(a.bookmark.bookmarkedAt);
+        const bDate = new Date(b.bookmark.bookmarkedAt);
+        const timeDiff = aDate.getTime() - bDate.getTime();
+        if (timeDiff !== 0) {
+          return sortMultiplier * timeDiff;
+        }
+      } else {
+        const aDate = new Date(a.mainTweet.metadata.createdAt);
+        const bDate = new Date(b.mainTweet.metadata.createdAt);
+        const timeDiff = aDate.getTime() - bDate.getTime();
+        if (timeDiff !== 0) {
+          return sortMultiplier * timeDiff;
+        }
+      }
+
+      // Final tie-breaker: tweetId (deterministic)
+      const aTweetId = parseNumericStringToBigInt(a.bookmark.tweetId);
+      const bTweetId = parseNumericStringToBigInt(b.bookmark.tweetId);
+      if (aTweetId !== null && bTweetId !== null) {
+        return sortMultiplier * compareBigInt(aTweetId, bTweetId);
+      }
+
+      return sortMultiplier * a.bookmark.tweetId.localeCompare(b.bookmark.tweetId);
     });
 
     // Apply limit if provided

@@ -16,7 +16,8 @@ import { Tweet, Bookmark } from '../types';
 export function buildBookmarkRecord(
   mainTweet: Tweet,
   quotedTweets: Tweet[] = [],
-  parentTweet: Tweet | null = null
+  parentTweet: Tweet | null = null,
+  options: { bookmarkedAt?: Date; sortIndex?: string } = {}
 ): Bookmark {
   const relatedTweetIds: string[] = [];
 
@@ -32,10 +33,13 @@ export function buildBookmarkRecord(
     }
   }
 
+  const bookmarkedAt = options.bookmarkedAt || new Date();
+
   return {
     id: `bookmark_${mainTweet.id}`,
     tweetId: mainTweet.id,
-    bookmarkedAt: new Date(),
+    bookmarkedAt,
+    sortIndex: options.sortIndex,
     relatedTweetIds,
     isFullyExtracted: true,
     extractionStatus: {

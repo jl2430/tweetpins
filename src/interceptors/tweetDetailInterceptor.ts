@@ -15,6 +15,7 @@ import {
   isJsonResponse,
   isSuccessfulResponse,
   buildTweetUrl,
+  getBookmarksUrl,
 } from './responseFilter';
 import { logger } from '../utils/logger';
 
@@ -44,10 +45,13 @@ export class TweetDetailInterceptor {
 
   /**
    * Extract a single tweet by ID
+   * @param tweetId - The tweet ID to extract
+   * @param returnToBookmarks - Whether to return to bookmarks page after extraction
    */
-  async extractTweet(tweetId: string): Promise<TweetFetchResult> {
+  async extractTweet(tweetId: string, returnToBookmarks: boolean = true): Promise<TweetFetchResult> {
     let capturedResponse: TweetDetailResponse | null = null;
     let responseError: string | null = null;
+    const bookmarksUrl = getBookmarksUrl();
 
     // Set up response listener
     const responseHandler = async (response: Response) => {
@@ -155,6 +159,12 @@ export class TweetDetailInterceptor {
     } finally {
       // Remove listener
       this.page.off('response', responseHandler);
+
+      // Return to bookmarks page if configured
+      if (returnToBookmarks && this.page.url() !== bookmarksUrl) {
+        await this.page.goto(bookmarksUrl, { waitUntil: 'domcontentloaded' });
+        await this.page.waitForTimeout(1000);
+      }
     }
   }
 

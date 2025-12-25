@@ -7,7 +7,7 @@ import { BookmarkList } from '../components/bookmarks/BookmarkList';
 export default function BookmarksPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<'bookmarkedAt' | 'createdAt'>('bookmarkedAt');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const debouncedSearch = useDebounce(searchTerm, 500);
 

@@ -80,29 +80,70 @@ async function extractBookmarksPhase(
     )) {
       // Process main tweets
       for (const tweet of batch.mainTweets) {
-        // Skip if already processed
-        if (progress.isBookmarkProcessed(tweet.id)) {
-          continue;
+        const wasProcessed = progress.isBookmarkProcessed(tweet.id);
+
+        // Always upsert main tweet (safe for reruns)
+        await db.saveTweet(tweet);
+        if (!wasProcessed) {
+          stats.mainTweets++;
+          stats.mediaUrls += tweet.media.length;
         }
 
-        // Save main tweet
-        await db.saveTweet(tweet);
-        stats.mainTweets++;
-        stats.mediaUrls += tweet.media.length;
-
         // Queue parent tweet for Layer 2 if this is a reply
-        if (tweet.relationships.isReply && tweet.relationships.replyToId) {
+        if (!wasProcessed && tweet.relationships.isReply && tweet.relationships.replyToId) {
           parentQueue.addParentId(tweet.relationships.replyToId, tweet.id);
           logger.debug(`  Queued parent tweet: ${tweet.relationships.replyToId}`);
         }
 
-        // Build and save bookmark record
+        // Build and save bookmark record (merge on reruns so we never wipe prior parent/thread state)
         const quotesForThisTweet = batch.quotedTweets.filter(
           qt => qt.relationships.quotedTweetId === tweet.id ||
                 tweet.relationships.quotedTweetId === qt.id
         );
-        const bookmark = buildBookmarkRecord(tweet, quotesForThisTweet);
+        const sortIndex = batch.sortIndexByTweetId?.[tweet.id];
+        const existingBookmark = await db.getBookmarkByTweetId(tweet.id);
+        const createdAtTime = tweet.metadata.createdAt.getTime();
+        const existingBookmarkedAtTime = existingBookmark?.bookmarkedAt instanceof Date
+          ? existingBookmark.bookmarkedAt.getTime()
+          : NaN;
+        const existingBookmarkedAt = Number.isFinite(existingBookmarkedAtTime) &&
+          Number.isFinite(createdAtTime) &&
+          existingBookmarkedAtTime >= createdAtTime
+          ? existingBookmark!.bookmarkedAt
+          : undefined;
+
+        const incomingBookmark = buildBookmarkRecord(tweet, quotesForThisTweet, null, {
+          bookmarkedAt: existingBookmarkedAt,
+          sortIndex,
+        });
+
+        const mergedRelatedTweetIds = existingBookmark
+          ? [
+              ...existingBookmark.relatedTweetIds,
+              ...incomingBookmark.relatedTweetIds.filter(id => !existingBookmark.relatedTweetIds.includes(id)),
+            ]
+          : incomingBookmark.relatedTweetIds;
+
+        const bookmark: Bookmark = existingBookmark
+          ? {
+              ...existingBookmark,
+              bookmarkedAt: incomingBookmark.bookmarkedAt,
+              sortIndex: sortIndex || existingBookmark.sortIndex,
+              relatedTweetIds: mergedRelatedTweetIds,
+              extractionStatus: {
+                mainTweet: existingBookmark.extractionStatus.mainTweet || incomingBookmark.extractionStatus.mainTweet,
+                quotedTweets: existingBookmark.extractionStatus.quotedTweets || incomingBookmark.extractionStatus.quotedTweets,
+                conversationThread:
+                  existingBookmark.extractionStatus.conversationThread || incomingBookmark.extractionStatus.conversationThread,
+              },
+              lastUpdated: new Date(),
+            }
+          : incomingBookmark;
         await db.saveBookmark(bookmark);
+
+        if (wasProcessed) {
+          continue;
+        }
 
         progress.markBookmarkProcessed(tweet.id);
         stats.processedBookmarks++;

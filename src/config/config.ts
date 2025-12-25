@@ -5,8 +5,8 @@ export const config: Config = {
     cdpUrl: 'http://localhost:9222',
   },
   scraping: {
-    limit: 30, // 演示版处理前30条书签
-    requestDelay: { min: 1000, max: 2000 },
+    limit: 100, // 抓取前 100 条书签
+    requestDelay: { min: 3000, max: 5000 }, // 3-5 秒延迟，模拟人类阅读速度
     maxRetries: 3,
     maxQuoteDepth: 3,
     maxThreadDepth: 5,
@@ -22,8 +22,8 @@ export const config: Config = {
     bookmarksPattern: 'Bookmarks',
     tweetDetailPattern: 'TweetDetail',
     responseTimeout: 30000,
-    scrollDelay: 2000,
-    maxScrollAttempts: 50,
+    scrollDelay: 8000, // 8秒延迟，等待 GraphQL 响应完全到达
+    maxScrollAttempts: 100,
   },
   extraction: {
     saveRawResponses: true,

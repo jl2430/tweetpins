@@ -42,6 +42,7 @@ export interface Bookmark {
   id: string;
   tweetId: string;
   bookmarkedAt: Date;
+  sortIndex?: string;
   relatedTweetIds: string[];
   isFullyExtracted: boolean;
   extractionStatus: {
