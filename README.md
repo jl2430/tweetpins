@@ -48,6 +48,16 @@ google-chrome --remote-debugging-port=9222 --user-data-dir="/tmp/chrome-debug"
 npm run extract
 ```
 
+全量抓取（不限制数量）：
+```bash
+npm run extract -- --all
+```
+
+限制抓取数量：
+```bash
+npm run extract -- --limit 200
+```
+
 或者开发模式:
 ```bash
 npm run dev
@@ -93,7 +103,7 @@ node -e "const Datastore = require('nedb-promises'); const db = Datastore.create
 
 ```
 x-bookmark/
-├── src/
+├── src/                             # Playwright 提取器
 │   ├── index.ts                     # 提取器入口（Layer 1/2）
 │   ├── config/config.ts             # 配置
 │   ├── browser/                     # CDP 连接与页面管理
@@ -106,16 +116,110 @@ x-bookmark/
 ├── api/                             # Fastify API（读取 data/*.db）
 ├── web/                             # React UI（调用 API）
 ├── shared/                          # 共享类型
-├── data/                            # 运行时输出（不要提交）
+├── extension/                       # Chrome 扩展（替代 Playwright）
+│   ├── manifest.json                # Manifest V3
+│   ├── src/background.ts            # Service Worker + XHR 拦截
+│   └── dist/                        # 编译输出（加载到 Chrome）
+├── extension-api/                   # 扩展专用 API（port 3002）
+│   ├── src/index.ts                 # Fastify 入口
+│   ├── src/routes/                  # 路由（ingest, bookmarks, stats）
+│   └── src/services/database.ts     # NeDB 服务
+├── extension-data/                  # 扩展数据目录
+│   ├── tweets.db
+│   └── bookmarks.db
+├── data/                            # Playwright 提取器数据（不要提交）
 ├── logs/                            # 运行时日志（不要提交）
 └── dist/                            # 编译输出（不要提交）
+```
+
+---
+
+## 方案二：Chrome 扩展提取（推荐）
+
+除了 Playwright 方案，还提供 Chrome 扩展方案，无需启动调试模式 Chrome，直接在浏览器中拦截 GraphQL 响应。
+
+### 架构
+
+```
+Chrome 扩展 (x.com/i/bookmarks)
+      │
+      │ HTTP POST
+      ▼
+extension-api/ (port 3002) ──► extension-data/*.db (NeDB)
+      │
+      │ HTTP GET
+      ▼
+web/ (port 5173, 配置指向 3002)
+```
+
+### 使用步骤
+
+#### 1. 编译扩展
+
+```bash
+cd extension
+npm install
+npm run build
+```
+
+#### 2. 加载扩展到 Chrome
+
+1. 打开 `chrome://extensions/`
+2. 开启「开发者模式」
+3. 点击「加载已解压的扩展程序」
+4. 选择 `extension/dist` 目录
+
+#### 3. 启动后端 API
+
+```bash
+cd extension-api
+npm install
+npm run build
+npm start
+# 或开发模式: npm run dev
+```
+
+API 运行在 `http://localhost:3002`
+
+#### 4. 提取书签
+
+1. 登录 X (Twitter)
+2. 访问 `https://x.com/i/bookmarks`
+3. 滚动页面，扩展会自动拦截并发送数据到本地 API
+4. 查看扩展 popup 了解提取进度
+
+#### 5. 启动前端查看
+
+```bash
+cd web
+VITE_API_BASE_URL=http://localhost:3002/api npm run dev
+```
+
+访问 `http://localhost:5173` 查看提取的书签。
+
+### 扩展配置
+
+在 `extension/src/background.ts` 中可调整：
+
+- `maxTweets`: 最大提取数量（0 = 无限制，默认 100 用于测试）
+- `API_BASE_URL`: 后端地址（默认 `http://localhost:3002`）
+
+### 持久运行后端
+
+推荐使用 pm2 管理后端进程：
+
+```bash
+npm install -g pm2
+cd extension-api
+pm2 start dist/index.js --name extension-api
+pm2 save
 ```
 
 ## 配置说明
 
 在`src/config/config.ts`中可以调整以下参数:
 
-- `scraping.limit`: 处理书签数量（默认 100）
+- `scraping.limit`: 处理书签数量（默认 100，设置为 0 表示全量）
 - `scraping.requestDelay`: 请求延迟范围
 - `scraping.maxQuoteDepth`: 引用深度(默认3)
 - `scraping.maxThreadDepth`: 线程深度(默认5)

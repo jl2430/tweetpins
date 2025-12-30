@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "X Bookmark Extractor",
+  "version": "0.1.0",
+  "description": "Extract X (Twitter) bookmarks via in-session GraphQL cursor pagination.",
+  "permissions": ["storage", "downloads", "tabs", "scripting"],
+  "host_permissions": [
+    "https://x.com/*",
+    "https://twitter.com/*",
+    "http://localhost:3002/*"
+  ],
+  "background": {
+    "service_worker": "dist/background.js"
+  },
+  "action": {
+    "default_title": "X Bookmarks",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://x.com/i/bookmarks*",
+        "https://twitter.com/i/bookmarks*"
+      ],
+      "js": ["dist/contentScript.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["dist/pageScript.js"],
+      "matches": ["https://x.com/*", "https://twitter.com/*"]
+    }
+  ]
+}

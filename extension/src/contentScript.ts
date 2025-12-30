@@ -1,0 +1,159 @@
+const EXT_SOURCE = "x-bookmark-extension";
+
+type PageToExtensionMessage =
+  | {
+      source: typeof EXT_SOURCE;
+      type: "PAGE_LOG";
+      payload: { level: "debug" | "info" | "warn" | "error"; message: string };
+    }
+  | {
+      source: typeof EXT_SOURCE;
+      type: "TEMPLATE_CAPTURED";
+      payload: { template: BookmarksRequestTemplate };
+    }
+  | {
+      source: typeof EXT_SOURCE;
+      type: "BOOKMARKS_PAGE";
+      payload: BookmarksPagePayload;
+    }
+  | { source: typeof EXT_SOURCE; type: "STATE"; payload: PageStatePayload };
+
+type ExtensionToPageMessage =
+  | {
+      source: typeof EXT_SOURCE;
+      type: "COMMAND";
+      payload: {
+        command: "START";
+        options?: StartOptions;
+        resume?: ResumePayload;
+      };
+    }
+  | {
+      source: typeof EXT_SOURCE;
+      type: "COMMAND";
+      payload: { command: "STOP" };
+    };
+
+interface StartOptions {
+  delayMinMs?: number;
+  delayMaxMs?: number;
+  stagnantLimit?: number;
+}
+
+interface ResumePayload {
+  cursor?: string | null;
+  template?: BookmarksRequestTemplate | null;
+}
+
+interface BookmarksRequestTemplate {
+  method: "GET" | "POST";
+  url: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+interface TweetRecord {
+  id: string;
+  url: string;
+  author: {
+    username: string;
+    displayName: string;
+    avatarUrl?: string;
+    verified: boolean;
+  };
+  content: {
+    text: string;
+    html?: string;
+  };
+  metadata: {
+    createdAt: string;
+    likeCount: number;
+    retweetCount: number;
+    replyCount: number;
+    viewCount?: number;
+    bookmarkCount?: number;
+  };
+  media: Array<{
+    type: "photo" | "video" | "gif";
+    url: string;
+    thumbnail?: string;
+  }>;
+  relationships: {
+    isReply: boolean;
+    replyToId?: string;
+    replyToUsername?: string;
+    quotedTweetId?: string;
+    conversationId?: string;
+  };
+  extractedAt: string;
+  hash: string;
+}
+
+interface BookmarksPagePayload {
+  cursor: string | null;
+  terminated: boolean;
+  tweets: TweetRecord[];
+  sortIndexByTweetId: Record<string, string>;
+  stats: {
+    newTweetIds: number;
+    totalSeenTweetIds: number;
+    requestCount: number;
+  };
+}
+
+interface PageStatePayload {
+  state:
+    | "idle"
+    | "waiting_for_template"
+    | "running"
+    | "stopped"
+    | "done"
+    | "error";
+  message?: string;
+  cursor?: string | null;
+}
+
+function postToPage(message: ExtensionToPageMessage): void {
+  window.postMessage(message, "*");
+}
+
+function isPageMessage(data: unknown): data is PageToExtensionMessage {
+  if (!data || typeof data !== "object") return false;
+  const source = (data as { source?: unknown }).source;
+  return source === EXT_SOURCE;
+}
+
+window.addEventListener("message", (event: MessageEvent) => {
+  if (event.source !== window) return;
+  if (!isPageMessage(event.data)) return;
+
+  chrome.runtime.sendMessage({
+    type: "PAGE_EVENT",
+    payload: event.data,
+  });
+});
+
+chrome.runtime.onMessage.addListener((message: any) => {
+  if (!message || message.type !== "EXT_COMMAND") return;
+  postToPage({
+    source: EXT_SOURCE,
+    type: "COMMAND",
+    payload: message.payload,
+  });
+});
+
+// Inject page script synchronously using blocking script element
+// This ensures fetch hook is in place before any network requests
+const scriptUrl = chrome.runtime.getURL("dist/pageScript.js");
+const script = document.createElement("script");
+script.src = scriptUrl;
+script.async = false; // Ensure synchronous loading
+document.documentElement.insertBefore(
+  script,
+  document.documentElement.firstChild,
+);
+
+chrome.runtime.sendMessage({
+  type: "CONTENT_SCRIPT_READY",
+  payload: { url: location.href },
+});

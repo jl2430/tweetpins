@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X Bookmarks</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>X Bookmark Extractor</h1>
+    <div class="status" id="status">Loading…</div>
+
+    <label for="delayMinMs" class="muted">Request delay min (ms)</label>
+    <input id="delayMinMs" type="number" min="0" step="100" value="2000" />
+
+    <label for="delayMaxMs" class="muted">Request delay max (ms)</label>
+    <input id="delayMaxMs" type="number" min="0" step="100" value="5000" />
+
+    <label for="stagnantLimit" class="muted">Stagnant limit (rounds)</label>
+    <input id="stagnantLimit" type="number" min="1" step="1" value="4" />
+
+    <div class="row">
+      <button id="startBtn">Start</button>
+      <button id="stopBtn">Stop</button>
+    </div>
+    <div class="row">
+      <button id="exportTweetsBtn">Export tweets.ndjson</button>
+      <button id="exportBookmarksBtn">Export bookmarks.ndjson</button>
+    </div>
+    <div class="row">
+      <button id="clearBtn">Clear data</button>
+    </div>
+
+    <script src="dist/popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "x-bookmark-extension",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "npm run build:background && npm run build:content && npm run build:page && npm run build:popup",
+    "build:background": "esbuild src/background.ts --bundle --outfile=dist/background.js --format=iife --target=es2020",
+    "build:content": "esbuild src/contentScript.ts --bundle --outfile=dist/contentScript.js --format=iife --target=es2020",
+    "build:page": "esbuild src/pageScript.ts --bundle --outfile=dist/pageScript.js --format=iife --target=es2020",
+    "build:popup": "esbuild src/popup.ts --bundle --outfile=dist/popup.js --format=iife --target=es2020",
+    "watch": "npm run build -- --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.20.0"
+  }
+}
