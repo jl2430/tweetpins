@@ -172,6 +172,28 @@ export class ProgressTracker {
     return this.data.processedBookmarkIds.length;
   }
 
+  /**
+   * Get all processed bookmark IDs (for incremental mode)
+   */
+  getProcessedBookmarkIds(): string[] {
+    return [...this.data.processedBookmarkIds];
+  }
+
+  /**
+   * Reset for incremental mode (keeps processedBookmarkIds)
+   */
+  resetForIncremental(): void {
+    this.data.phase = 'bookmarks';
+    this.data.lastCursor = null;
+    this.data.pendingParentIds = [];
+    this.data.fetchedParentIds = [];
+    this.data.failedParentIds = [];
+    this.data.lastUpdated = new Date();
+    // Note: processedBookmarkIds is NOT cleared
+    this.isDirty = true;
+    logger.info(`Reset for incremental mode (keeping ${this.data.processedBookmarkIds.length} processed bookmark IDs)`);
+  }
+
   // ============================================================================
   // Parent Queue Integration
   // ============================================================================

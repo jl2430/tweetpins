@@ -34,11 +34,16 @@ export class Database {
   }
 
   async saveTweet(tweet: Tweet): Promise<void> {
-    await this.tweetsDb.update(
-      { id: tweet.id },
-      tweet,
-      { upsert: true }
-    );
+    try {
+      await this.tweetsDb.update(
+        { id: tweet.id },
+        tweet,
+        { upsert: true }
+      );
+    } catch (error) {
+      logger.error(`Failed to save tweet ${tweet.id}: ${error}`);
+      throw error;
+    }
   }
 
   async getTweet(id: string): Promise<Tweet | null> {
@@ -46,11 +51,16 @@ export class Database {
   }
 
   async saveBookmark(bookmark: Bookmark): Promise<void> {
-    await this.bookmarksDb.update(
-      { tweetId: bookmark.tweetId },
-      bookmark,
-      { upsert: true }
-    );
+    try {
+      await this.bookmarksDb.update(
+        { tweetId: bookmark.tweetId },
+        bookmark,
+        { upsert: true }
+      );
+    } catch (error) {
+      logger.error(`Failed to save bookmark for tweet ${bookmark.tweetId}: ${error}`);
+      throw error;
+    }
   }
 
   async getAllBookmarks(): Promise<Bookmark[]> {

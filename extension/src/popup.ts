@@ -1,4 +1,5 @@
 const statusEl = document.getElementById('status');
+const phase2StatusEl = document.getElementById('phase2Status');
 const startBtn = document.getElementById('startBtn') as HTMLButtonElement | null;
 const stopBtn = document.getElementById('stopBtn') as HTMLButtonElement | null;
 const exportTweetsBtn = document.getElementById('exportTweetsBtn') as HTMLButtonElement | null;
@@ -32,6 +33,12 @@ async function sendMessage<T>(message: any): Promise<T> {
   return await chrome.runtime.sendMessage(message);
 }
 
+interface ParentQueueStats {
+  pending: number;
+  fetched: number;
+  failed: number;
+}
+
 async function refreshStatus(): Promise<void> {
   if (!statusEl) return;
   const res = (await sendMessage<ExtensionStatus>({ type: 'UI_GET_STATUS' })) as ExtensionStatus;
@@ -41,6 +48,7 @@ async function refreshStatus(): Promise<void> {
   }
 
   const s = res.status;
+
   statusEl.textContent = [
     `State: ${s.state}${s.running ? ' (running)' : ''}`,
     s.message ? `Message: ${s.message}` : null,
@@ -55,6 +63,27 @@ async function refreshStatus(): Promise<void> {
 
   if (startBtn) startBtn.disabled = s.running;
   if (stopBtn) stopBtn.disabled = !s.running;
+
+  // Refresh Phase 2 status
+  await refreshPhase2Status();
+}
+
+async function refreshPhase2Status(): Promise<void> {
+  if (!phase2StatusEl) return;
+
+  try {
+    const res = await sendMessage<{ ok: boolean; stats?: ParentQueueStats }>({
+      type: 'UI_GET_PARENT_QUEUE_STATS',
+    });
+    if (res.ok && res.stats) {
+      const { pending, fetched, failed } = res.stats;
+      phase2StatusEl.textContent = `Pending: ${pending} | Fetched: ${fetched} | Failed: ${failed}`;
+    } else {
+      phase2StatusEl.textContent = 'Queue stats unavailable';
+    }
+  } catch {
+    phase2StatusEl.textContent = 'Error loading queue stats';
+  }
 }
 
 function getStartOptions(): { delayMinMs: number; delayMaxMs: number; stagnantLimit: number } {
@@ -83,6 +112,7 @@ stopBtn?.addEventListener('click', async () => {
   await sendMessage({ type: 'UI_STOP' });
   await refreshStatus();
 });
+
 
 exportTweetsBtn?.addEventListener('click', async () => {
   await sendMessage({ type: 'UI_EXPORT', payload: { kind: 'tweets' } });

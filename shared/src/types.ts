@@ -59,6 +59,7 @@ export interface Statistics {
   totalTweets: number;
   mainTweets: number;
   quotedTweets: number;
+  parentTweets: number;
   threadTweets: number;
   mediaUrls: number;
   errors: number;
@@ -85,7 +86,14 @@ export interface StatsResponse {
   totalAuthors: number;
 }
 
+export interface PaginationInfo {
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
 export interface BookmarksResponse {
   data: BookmarkWithTweet[];
-  total: number;
+  pagination: PaginationInfo;
 }

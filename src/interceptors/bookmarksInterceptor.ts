@@ -125,18 +125,39 @@ export class BookmarksInterceptor {
   }
 
   /**
-   * Stop intercepting GraphQL responses
+   * Stop intercepting GraphQL responses and cleanup resources
    */
   async stopInterception(): Promise<void> {
-    if (!this.isIntercepting || !this.responseHandler) {
+    if (!this.isIntercepting && !this.responseHandler) {
       return;
     }
 
-    this.page.off('response', this.responseHandler);
-    this.responseHandler = null;
+    // Remove event listener
+    if (this.responseHandler) {
+      this.page.off('response', this.responseHandler);
+      this.responseHandler = null;
+    }
     this.isIntercepting = false;
 
+    // Clear pending responses to prevent memory leaks
+    if (this.pendingResponses.size > 0) {
+      logger.debug(`Clearing ${this.pendingResponses.size} pending responses`);
+      this.pendingResponses.clear();
+    }
+
     logger.info('Stopped GraphQL response interception');
+  }
+
+  /**
+   * Cleanup all resources (call when done with this interceptor)
+   */
+  cleanup(): void {
+    this.stopInterception();
+    this.collectedBatches = [];
+    this.seenTweetIds.clear();
+    this.lastBookmarksRequestUrl = null;
+    this.lastBookmarksRequestHeaders = null;
+    this.lastCursor = null;
   }
 
   /**
@@ -400,18 +421,35 @@ export class BookmarksInterceptor {
   /**
    * Navigate to bookmarks page and extract all bookmarks
    * Returns an async generator that yields batches of tweets
+   *
+   * @param limit - Maximum number of bookmarks to extract (0 or undefined = unlimited)
+   * @param startCursor - Cursor to resume from (for pagination)
+   * @param knownBookmarkIds - Set of already-processed bookmark IDs (for incremental mode)
    */
   async *extractBookmarks(
     limit?: number,
-    startCursor?: string | null
+    startCursor?: string | null,
+    knownBookmarkIds?: Set<string>
   ): AsyncGenerator<BookmarksBatch> {
-    const targetLimit = limit ?? this.config.scraping.limit;
+    const configuredLimit = limit ?? this.config.scraping.limit;
+    const targetLimit =
+      Number.isFinite(configuredLimit) && configuredLimit > 0
+        ? configuredLimit
+        : Number.POSITIVE_INFINITY;
     let totalExtracted = 0;
     let noNewDataCount = 0;
     const maxNoNewData = 5; // 增加等待次数
     let lastBatchCount = 0;
     let latestCursor: string | null = startCursor ?? null;
     const attemptedCursors = new Set<string>();
+
+    // Early stop tracking for incremental mode
+    const EARLY_STOP_THRESHOLD = 20; // Stop after 20 consecutive known bookmarks
+    let consecutiveKnownCount = 0;
+    const isIncrementalMode = knownBookmarkIds && knownBookmarkIds.size > 0;
+    if (isIncrementalMode) {
+      logger.info(`Incremental mode: tracking ${knownBookmarkIds.size} known bookmark IDs`);
+    }
 
     try {
       // Start interception before navigation
@@ -447,12 +485,11 @@ export class BookmarksInterceptor {
 
       // Scroll and collect batches
       let scrollAttempts = 0;
-      const maxScrollAttempts = 100; // 增加滚动次数以获取更多书签
+      const maxScrollAttempts = this.config.graphql.maxScrollAttempts;
 
       while (
         totalExtracted < targetLimit &&
-        scrollAttempts < maxScrollAttempts &&
-        scrollAttempts < this.config.graphql.maxScrollAttempts
+        scrollAttempts < maxScrollAttempts
       ) {
         // Wait for any pending responses to be processed
         const pendingBefore = this.pendingResponses.size;
@@ -472,12 +509,36 @@ export class BookmarksInterceptor {
 
         // Check for new batches in collected batches
         let newBatchesProcessed = 0;
+        let earlyStopTriggered = false;
         while (this.collectedBatches.length > lastBatchCount) {
           const batch = this.collectedBatches[lastBatchCount];
           lastBatchCount++;
 
           if (batch && batch.mainTweets.length > 0) {
             newBatchesProcessed++;
+
+            // Track consecutive known bookmarks for incremental mode early stop
+            if (isIncrementalMode) {
+              let newInBatch = 0;
+              let knownInBatch = 0;
+              for (const tweet of batch.mainTweets) {
+                if (knownBookmarkIds.has(tweet.id)) {
+                  consecutiveKnownCount++;
+                  knownInBatch++;
+                } else {
+                  consecutiveKnownCount = 0; // Reset on new bookmark
+                  newInBatch++;
+                }
+              }
+              logger.info(`  Batch stats: ${newInBatch} new, ${knownInBatch} known (consecutive: ${consecutiveKnownCount})`);
+
+              // Check for early stop
+              if (consecutiveKnownCount >= EARLY_STOP_THRESHOLD) {
+                logger.info(`Reached known bookmarks region (${consecutiveKnownCount} consecutive known), stopping early`);
+                earlyStopTriggered = true;
+                // Still yield this batch so we get any new tweets from it
+              }
+            }
 
             // Limit the tweets if needed
             const remaining = targetLimit - totalExtracted;
@@ -494,7 +555,7 @@ export class BookmarksInterceptor {
             logger.info(`  → Yielding batch ${lastBatchCount}: ${batch.mainTweets.length} main + ${batch.quotedTweets.length} quoted (total: ${totalExtracted})`);
             yield batch;
 
-            if (totalExtracted >= targetLimit) {
+            if (totalExtracted >= targetLimit || earlyStopTriggered) {
               break;
             }
           }
@@ -502,6 +563,12 @@ export class BookmarksInterceptor {
 
         if (newBatchesProcessed > 0) {
           logger.info(`  Processed ${newBatchesProcessed} new batch(es)`);
+        }
+
+        // Check for early stop (incremental mode)
+        if (earlyStopTriggered) {
+          logger.info('Incremental extraction complete (early stop)');
+          break;
         }
 
         // Check if we have enough

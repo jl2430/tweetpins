@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { bookmarksApi } from '../services/api';
 
 interface Tweet {
   id: string;
@@ -25,33 +26,45 @@ interface Tweet {
 }
 
 interface TweetDetail {
-  tweet: Tweet;
-  quotedTweet?: Tweet;
+  mainTweet: Tweet;
+  replyToTweet?: Tweet;
+  quotedTweets: Tweet[];
+  threadTweets?: Tweet[];
 }
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
 export function useTweetDetail(tweetId: string) {
   return useQuery<TweetDetail>({
     queryKey: ['tweet', tweetId],
     queryFn: async () => {
-      const response = await fetch(`${API_BASE_URL}/api/tweets/${tweetId}`);
+      const data = await bookmarksApi.getById(tweetId);
 
-      if (!response.ok) {
-        throw new Error('Failed to fetch tweet detail');
-      }
-
-      const data = await response.json();
+      // Map API response - now with proper types
+      const result: TweetDetail = {
+        mainTweet: data.mainTweet,
+        replyToTweet: data.replyToTweet,
+        quotedTweets: data.quotedTweets || [],
+        threadTweets: data.threadTweets,
+      };
 
       // Convert date strings to Date objects
-      if (data.tweet) {
-        data.tweet.metadata.createdAt = new Date(data.tweet.metadata.createdAt);
+      if (result.mainTweet) {
+        result.mainTweet.metadata.createdAt = new Date(result.mainTweet.metadata.createdAt);
       }
-      if (data.quotedTweet) {
-        data.quotedTweet.metadata.createdAt = new Date(data.quotedTweet.metadata.createdAt);
+      if (result.replyToTweet) {
+        result.replyToTweet.metadata.createdAt = new Date(result.replyToTweet.metadata.createdAt);
+      }
+      if (result.quotedTweets) {
+        result.quotedTweets.forEach(t => {
+          t.metadata.createdAt = new Date(t.metadata.createdAt);
+        });
+      }
+      if (result.threadTweets) {
+        result.threadTweets.forEach(t => {
+          t.metadata.createdAt = new Date(t.metadata.createdAt);
+        });
       }
 
-      return data;
+      return result;
     },
     enabled: !!tweetId,
   });

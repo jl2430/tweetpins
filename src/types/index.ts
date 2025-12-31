@@ -1,3 +1,8 @@
+/**
+ * Common types - keep in sync with shared/src/types.ts
+ * TODO: Set up proper npm workspace to share types
+ */
+
 export interface Tweet {
   id: string;
   url: string;
@@ -51,6 +56,17 @@ export interface Bookmark {
   errors?: string[];
 }
 
+export interface Statistics {
+  processedBookmarks: number;
+  totalTweets: number;
+  mainTweets: number;
+  quotedTweets: number;
+  parentTweets: number;
+  threadTweets: number;
+  mediaUrls: number;
+  errors: number;
+}
+
 export interface Config {
   browser: {
     cdpUrl: string;
@@ -73,6 +89,7 @@ export interface Config {
     bookmarksPattern: string;
     tweetDetailPattern: string;
     responseTimeout: number;
+    tweetDetailResponseTimeout: number;
     scrollDelay: number;
     maxScrollAttempts: number;
   };
@@ -84,17 +101,6 @@ export interface Config {
     enabled: boolean;
     file: string;
   };
-}
-
-export interface Statistics {
-  processedBookmarks: number;
-  totalTweets: number;
-  mainTweets: number;
-  quotedTweets: number;
-  parentTweets: number;
-  threadTweets: number;
-  mediaUrls: number;
-  errors: number;
 }
 
 // Progress tracking for resumable extraction

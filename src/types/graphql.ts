@@ -272,16 +272,22 @@ export interface TweetDetailInstruction {
   entry?: TimelineEntry;
 }
 
+export interface GraphQLError {
+  message: string;
+  extensions?: Record<string, unknown>;
+}
+
 export interface TweetDetailResponse {
-  data: {
+  data?: {
     tweetResult?: {
-      result: TweetResult | TweetWithVisibilityResults | TweetTombstone;
+      result?: TweetResult | TweetWithVisibilityResults | TweetTombstone;
     };
     // Alternative structure for some responses
     threaded_conversation_with_injections_v2?: {
       instructions: TweetDetailInstruction[];
     };
   };
+  errors?: GraphQLError[];
 }
 
 // ============================================================================

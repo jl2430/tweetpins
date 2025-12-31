@@ -20,7 +20,11 @@
     {
       "matches": [
         "https://x.com/i/bookmarks*",
-        "https://twitter.com/i/bookmarks*"
+        "https://twitter.com/i/bookmarks*",
+        "https://x.com/i/web/status/*",
+        "https://twitter.com/i/web/status/*",
+        "https://x.com/*/status/*",
+        "https://twitter.com/*/status/*"
       ],
       "js": ["dist/contentScript.js"],
       "run_at": "document_start"

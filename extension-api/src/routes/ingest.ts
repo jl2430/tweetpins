@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { getDatabase } from '../services/database';
-import type { BookmarksPagePayload, StatePayload } from '../types';
+import type { BookmarksPagePayload, StatePayload, ParentResultPayload } from '../types';
 
 export async function ingestRoutes(fastify: FastifyInstance) {
   const db = getDatabase();
@@ -99,6 +99,118 @@ export async function ingestRoutes(fastify: FastifyInstance) {
         reply.status(500).send({
           ok: false,
           error: 'Failed to clear data',
+          message: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+  );
+
+  // ==================== Parent Queue Endpoints ====================
+
+  // GET /api/ingest/parent-queue - Get pending parent tweet IDs
+  fastify.get<{ Querystring: { limit?: string } }>(
+    '/ingest/parent-queue',
+    async (request: FastifyRequest<{ Querystring: { limit?: string } }>, reply: FastifyReply) => {
+      try {
+        const limit = parseInt(request.query.limit || '10', 10);
+        const pending = await db.getPendingParents(limit);
+        const stats = await db.getParentQueueStats();
+
+        return {
+          ok: true,
+          pending: pending.map(p => ({
+            parentId: p.parentId,
+            childTweetIds: p.childTweetIds,
+          })),
+          stats,
+        };
+      } catch (error) {
+        request.log.error(error);
+        reply.status(500).send({
+          ok: false,
+          error: 'Failed to get parent queue',
+          message: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+  );
+
+  // POST /api/ingest/parent-result - Submit a fetched parent tweet
+  fastify.post<{ Body: ParentResultPayload }>(
+    '/ingest/parent-result',
+    async (request: FastifyRequest<{ Body: ParentResultPayload }>, reply: FastifyReply) => {
+      try {
+        const payload = request.body;
+
+        if (!payload || !payload.parentId) {
+          return reply.status(400).send({
+            ok: false,
+            error: 'Invalid payload: parentId required',
+          });
+        }
+
+        request.log.info(
+          `Parent result: ${payload.parentId} - ${payload.tweet ? 'success' : payload.error || 'failed'}`,
+        );
+
+        await db.processParentResult(payload);
+
+        return { ok: true };
+      } catch (error) {
+        request.log.error(error);
+        reply.status(500).send({
+          ok: false,
+          error: 'Failed to process parent result',
+          message: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+  );
+
+  // POST /api/ingest/build-parent-queue - Build parent queue from existing bookmarks
+  fastify.post(
+    '/ingest/build-parent-queue',
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const added = await db.buildParentQueueFromBookmarks();
+        request.log.info(`Built parent queue: ${added} parents added`);
+
+        const stats = await db.getParentQueueStats();
+
+        return {
+          ok: true,
+          added,
+          stats,
+        };
+      } catch (error) {
+        request.log.error(error);
+        reply.status(500).send({
+          ok: false,
+          error: 'Failed to build parent queue',
+          message: error instanceof Error ? error.message : 'Unknown error',
+        });
+      }
+    }
+  );
+
+  // GET /api/ingest/known-bookmarks - Get all existing bookmark tweet IDs
+  // Used for incremental early stop logic
+  // Matches main program: src/interceptors/bookmarksInterceptor.ts:447-452
+  fastify.get(
+    '/ingest/known-bookmarks',
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      try {
+        const ids = await db.getAllBookmarkTweetIds();
+        return {
+          ok: true,
+          ids,
+          count: ids.length,
+        };
+      } catch (error) {
+        request.log.error(error);
+        reply.status(500).send({
+          ok: false,
+          error: 'Failed to get known bookmarks',
           message: error instanceof Error ? error.message : 'Unknown error',
         });
       }

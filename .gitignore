@@ -4,3 +4,10 @@ data/
 logs/
 *.log
 .DS_Store
+extension/dist/
+.playwright-mcp/
+extension-data/
+shared/src/*.d.ts
+shared/src/*.d.ts.map
+shared/src/*.js
+shared/src/*.js.map

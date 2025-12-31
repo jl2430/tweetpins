@@ -19,10 +19,14 @@
     <label for="stagnantLimit" class="muted">Stagnant limit (rounds)</label>
     <input id="stagnantLimit" type="number" min="1" step="1" value="4" />
 
+    <h2>Extraction</h2>
     <div class="row">
       <button id="startBtn">Start</button>
       <button id="stopBtn">Stop</button>
     </div>
+    <div class="status muted" id="phase2Status">-</div>
+
+    <h2>Export</h2>
     <div class="row">
       <button id="exportTweetsBtn">Export tweets.ndjson</button>
       <button id="exportBookmarksBtn">Export bookmarks.ndjson</button>

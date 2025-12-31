@@ -10,6 +10,8 @@
     "dev:api": "cd api && npm run dev",
     "dev:web": "cd web && npm run dev",
     "dev:all": "concurrently \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:ext-api": "cd extension-api && npm run dev",
+    "dev:ext-all": "concurrently \"npm:dev:ext-api\" \"VITE_API_BASE_URL=http://localhost:3002/api npm:dev:web\"",
     "build:api": "cd api && npm run build",
     "build:web": "cd web && npm run build",
     "build:all": "npm run build:api && npm run build:web",

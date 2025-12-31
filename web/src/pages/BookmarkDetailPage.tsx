@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useBookmarkDetail } from '../hooks/useBookmarks';
 import { TweetCard } from '../components/tweets/TweetCard';
 import { TweetThread } from '../components/tweets/TweetThread';
+import { QuoteChain } from '../components/tweets/QuoteChain';
 import { Button } from '../components/ui/button';
 import { Skeleton } from '../components/ui/skeleton';
 
@@ -40,7 +41,12 @@ export default function BookmarkDetailPage() {
     );
   }
 
-  const { mainTweet, replyToTweet, quotedTweets, threadTweets } = data;
+  const { bookmark, mainTweet, replyToTweet, quotedTweets, threadTweets } = data;
+
+  // Check if this is a reply but parent tweet is unavailable
+  const isReplyWithoutParent = mainTweet.relationships?.isReply && !replyToTweet;
+  const replyToUsername = mainTweet.relationships?.replyToUsername;
+  const parentError = bookmark?.errors?.find((e: string) => e.includes('Parent tweet'));
 
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
@@ -59,13 +65,35 @@ export default function BookmarkDetailPage() {
         </div>
       )}
 
+      {/* Reply Context - Parent tweet unavailable */}
+      {isReplyWithoutParent && (
+        <div className="space-y-3">
+          <h2 className="text-lg font-semibold">
+            Replying to {replyToUsername ? `@${replyToUsername}` : 'another tweet'}
+          </h2>
+          <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
+            Original tweet is unavailable (deleted or protected)
+          </div>
+        </div>
+      )}
+
       {/* Main Tweet */}
       <div className="rounded-xl border bg-card p-6">
         <TweetCard
           tweet={mainTweet}
-          quotedTweet={quotedTweets && quotedTweets.length > 0 ? quotedTweets[0] : undefined}
+          quotedTweet={quotedTweets && quotedTweets.length === 1 ? quotedTweets[0] : undefined}
         />
       </div>
+
+      {/* Quote Chain - Show when there are multiple quoted tweets */}
+      {quotedTweets && quotedTweets.length > 1 && (
+        <div className="space-y-3">
+          <h2 className="text-lg font-semibold">
+            Quote Chain ({quotedTweets.length} levels)
+          </h2>
+          <QuoteChain tweets={quotedTweets} />
+        </div>
+      )}
 
       {/* Conversation Thread */}
       {threadTweets && threadTweets.length > 0 && (
@@ -77,11 +105,13 @@ export default function BookmarkDetailPage() {
         </div>
       )}
 
-      {/* Empty state if no related content */}
+      {/* Empty state if no related content (but not for replies with unavailable parent) */}
       {!replyToTweet &&
+       !isReplyWithoutParent &&
+       (!quotedTweets || quotedTweets.length === 0) &&
        (!threadTweets || threadTweets.length === 0) && (
         <div className="rounded-lg border bg-muted/50 p-6 text-center text-sm text-muted-foreground">
-          No conversation thread found for this bookmark.
+          This is a standalone tweet with no conversation thread.
         </div>
       )}
     </div>

@@ -13,8 +13,24 @@ type PageToExtensionMessage =
     }
   | {
       source: typeof EXT_SOURCE;
+      type: "DETAIL_TEMPLATE_CAPTURED";
+      payload: { template: BookmarksRequestTemplate };
+    }
+  | {
+      source: typeof EXT_SOURCE;
       type: "BOOKMARKS_PAGE";
       payload: BookmarksPagePayload;
+    }
+  | {
+      source: typeof EXT_SOURCE;
+      type: "PARENT_TWEET_RESULT";
+      payload: ParentTweetResultPayload;
+    }
+  | {
+      source: typeof EXT_SOURCE;
+      type: "GET_PENDING_PARENTS";
+      requestId: string;
+      limit?: number;
     }
   | { source: typeof EXT_SOURCE; type: "STATE"; payload: PageStatePayload };
 
@@ -31,6 +47,15 @@ type ExtensionToPageMessage =
   | {
       source: typeof EXT_SOURCE;
       type: "COMMAND";
+      payload: {
+        command: "START_PHASE2";
+        options?: StartOptions;
+        resume?: Phase2ResumePayload;
+      };
+    }
+  | {
+      source: typeof EXT_SOURCE;
+      type: "COMMAND";
       payload: { command: "STOP" };
     };
 
@@ -38,10 +63,16 @@ interface StartOptions {
   delayMinMs?: number;
   delayMaxMs?: number;
   stagnantLimit?: number;
+  maxTweets?: number; // 0 = unlimited
 }
 
 interface ResumePayload {
   cursor?: string | null;
+  template?: BookmarksRequestTemplate | null;
+  knownBookmarkIds?: string[]; // For incremental early stop
+}
+
+interface Phase2ResumePayload {
   template?: BookmarksRequestTemplate | null;
 }
 
@@ -89,13 +120,21 @@ interface TweetRecord {
   hash: string;
 }
 
+interface ParentTweetResultPayload {
+  parentId: string;
+  tweet: TweetRecord | null;
+  error?: string;
+}
+
 interface BookmarksPagePayload {
   cursor: string | null;
   terminated: boolean;
   tweets: TweetRecord[];
+  quotedTweets?: TweetRecord[];
   sortIndexByTweetId: Record<string, string>;
   stats: {
     newTweetIds: number;
+    newQuotedTweetIds?: number;
     totalSeenTweetIds: number;
     requestCount: number;
   };
@@ -106,6 +145,8 @@ interface PageStatePayload {
     | "idle"
     | "waiting_for_template"
     | "running"
+    | "phase2_waiting"
+    | "phase2_running"
     | "stopped"
     | "done"
     | "error";
@@ -123,9 +164,35 @@ function isPageMessage(data: unknown): data is PageToExtensionMessage {
   return source === EXT_SOURCE;
 }
 
-window.addEventListener("message", (event: MessageEvent) => {
+window.addEventListener("message", async (event: MessageEvent) => {
   if (event.source !== window) return;
   if (!isPageMessage(event.data)) return;
+
+  // Handle GET_PENDING_PARENTS request from pageScript
+  if (event.data.type === "GET_PENDING_PARENTS") {
+    const { requestId, limit } = event.data;
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: "GET_PENDING_PARENTS",
+        limit: limit || 10,
+      });
+      // Send response back to pageScript
+      window.postMessage({
+        source: EXT_SOURCE,
+        type: "PARENT_QUEUE_RESPONSE",
+        requestId,
+        pending: response?.pending || [],
+      }, "*");
+    } catch (err) {
+      window.postMessage({
+        source: EXT_SOURCE,
+        type: "PARENT_QUEUE_RESPONSE",
+        requestId,
+        pending: [],
+      }, "*");
+    }
+    return;
+  }
 
   chrome.runtime.sendMessage({
     type: "PAGE_EVENT",

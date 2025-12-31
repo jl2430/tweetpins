@@ -54,7 +54,7 @@ export function BookmarkCard({ bookmark, mainTweet }: BookmarkCardProps) {
   return (
     <Card
       className="cursor-pointer transition-shadow hover:shadow-lg"
-      onClick={() => navigate(`/bookmarks/${bookmark.id}`)}
+      onClick={() => navigate(`/bookmarks/${mainTweet.id}`)}
     >
       <CardHeader className="pb-3">
         <div className="flex items-start gap-3">

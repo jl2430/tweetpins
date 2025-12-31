@@ -5,10 +5,14 @@ if (!alreadyInjected) {
   (window as any)[PAGE_SCRIPT_FLAG] = true;
 }
 
+const PARENT_FETCH_QUERY_PARAM = "x_bookmark_parent_fetch";
+
 type PageState =
   | "idle"
   | "waiting_for_template"
   | "running"
+  | "phase2_waiting"
+  | "phase2_running"
   | "stopped"
   | "done"
   | "error";
@@ -23,6 +27,11 @@ interface StartOptions {
 interface ResumePayload {
   cursor?: string | null;
   template?: BookmarksRequestTemplate | null;
+  knownBookmarkIds?: string[]; // For incremental early stop
+}
+
+interface Phase2ResumePayload {
+  template?: BookmarksRequestTemplate | null;
 }
 
 interface ExtensionToPageMessage {
@@ -30,6 +39,7 @@ interface ExtensionToPageMessage {
   type: "COMMAND";
   payload:
     | { command: "START"; options?: StartOptions; resume?: ResumePayload }
+    | { command: "START_PHASE2"; options?: StartOptions; resume?: Phase2ResumePayload }
     | { command: "STOP" };
 }
 
@@ -103,6 +113,55 @@ function jitterDelay(minMs: number, maxMs: number): number {
 
 function safeString(value: unknown, fallback: string = ""): string {
   return typeof value === "string" ? value : fallback;
+}
+
+function extractTweetIdFromPathname(pathname: string): string | null {
+  const segments = pathname.split("/").filter(Boolean);
+  const statusIdx = segments.findIndex((seg) => seg === "status");
+  if (statusIdx === -1) return null;
+
+  const candidate = segments[statusIdx + 1];
+  if (!candidate || !/^\d+$/.test(candidate)) return null;
+  return candidate;
+}
+
+function getParentFetchTargetIdFromUrl(href: string): string | null {
+  try {
+    const url = new URL(href);
+    if (url.searchParams.get(PARENT_FETCH_QUERY_PARAM) !== "1") return null;
+    return extractTweetIdFromPathname(url.pathname);
+  } catch {
+    return null;
+  }
+}
+
+const parentFetchTargetId = getParentFetchTargetIdFromUrl(window.location.href);
+let parentFetchCompleted = false;
+let parentFetchTimeoutId: number | null = null;
+
+function completeParentFetch(tweet: TweetRecord | null, error?: string): void {
+  if (!parentFetchTargetId || parentFetchCompleted) return;
+  parentFetchCompleted = true;
+
+  if (parentFetchTimeoutId !== null) {
+    clearTimeout(parentFetchTimeoutId);
+    parentFetchTimeoutId = null;
+  }
+
+  postToExtension({
+    type: "PARENT_TWEET_RESULT",
+    payload: { parentId: parentFetchTargetId, tweet, error },
+  });
+}
+
+function requestLooksForTweetId(
+  url: string,
+  bodyText: string | undefined,
+  tweetId: string,
+): boolean {
+  if (url.includes(tweetId)) return true;
+  if (bodyText && bodyText.includes(tweetId)) return true;
+  return false;
 }
 
 function parseViewCount(viewCount: unknown): number | undefined {
@@ -269,16 +328,79 @@ function parseTweetResult(result: any): TweetRecord | null {
   return tweet;
 }
 
+/**
+ * Recursively extract quoted tweets from a tweet result.
+ * Matches main program logic: src/parsers/graphqlParser.ts:334-383
+ * @param result - The tweet result object
+ * @param visited - Set of already visited tweet IDs to prevent cycles
+ * @param depth - Current recursion depth
+ * @param maxDepth - Maximum recursion depth (default 3)
+ */
+function extractQuotedTweets(
+  result: any,
+  visited: Set<string> = new Set(),
+  depth: number = 0,
+  maxDepth: number = 3,
+): TweetRecord[] {
+  const quotes: TweetRecord[] = [];
+
+  // Stop at max depth
+  if (depth >= maxDepth) return quotes;
+
+  // Unwrap visibility wrapper at the top-level (matches main parser behavior)
+  if (result?.__typename === "TweetWithVisibilityResults") {
+    return extractQuotedTweets(result.tweet, visited, depth, maxDepth);
+  }
+  if (result?.__typename === "TweetTombstone") {
+    return quotes;
+  }
+
+  const quotedResult = result?.quoted_status_result?.result;
+  if (!quotedResult) return quotes;
+
+  // Handle wrapped types
+  let actualResult = quotedResult;
+  if (quotedResult.__typename === "TweetWithVisibilityResults") {
+    actualResult = quotedResult.tweet;
+  }
+  if (quotedResult.__typename === "TweetTombstone") {
+    return quotes;
+  }
+
+  // Check for valid tweet and prevent cycles
+  const tweetId = safeString(actualResult?.rest_id);
+  if (!tweetId || visited.has(tweetId)) return quotes;
+  visited.add(tweetId);
+
+  // Parse the quoted tweet
+  const quotedTweet = parseTweetResult(actualResult);
+  if (quotedTweet) {
+    quotes.push(quotedTweet);
+
+    // Recursively extract nested quotes
+    const nestedQuotes = extractQuotedTweets(actualResult, visited, depth + 1, maxDepth);
+    quotes.push(...nestedQuotes);
+  }
+
+  return quotes;
+}
+
 function parseBookmarksResponse(responseJson: any): {
   tweets: TweetRecord[];
+  quotedTweets: TweetRecord[];
   cursor: string | null;
   sortIndexByTweetId: Record<string, string>;
   terminated: boolean;
 } {
   const tweets: TweetRecord[] = [];
+  const quotedTweets: TweetRecord[] = [];
   const sortIndexByTweetId: Record<string, string> = {};
   let cursor: string | null = null;
   let terminated = false;
+
+  // Global visited set for quote chain deduplication
+  // Matches main program: src/parsers/graphqlParser.ts:399-404
+  const visited = new Set<string>();
 
   const instructions =
     responseJson?.data?.bookmark_timeline_v2?.timeline?.instructions ||
@@ -286,7 +408,7 @@ function parseBookmarksResponse(responseJson: any): {
     null;
 
   if (!Array.isArray(instructions)) {
-    return { tweets, cursor, sortIndexByTweetId, terminated };
+    return { tweets, quotedTweets, cursor, sortIndexByTweetId, terminated };
   }
 
   for (const instruction of instructions) {
@@ -312,20 +434,106 @@ function parseBookmarksResponse(responseJson: any): {
       const result = entry?.content?.itemContent?.tweet_results?.result;
       const tweet = parseTweetResult(result);
       if (!tweet) continue;
+
+      // Mark main tweet as visited to prevent duplicate extraction
+      visited.add(tweet.id);
+
       tweets.push(tweet);
       const sortIndex = safeString(entry?.sortIndex);
       if (sortIndex) {
         sortIndexByTweetId[tweet.id] = sortIndex;
       }
+
+      // Extract embedded quoted tweets recursively (maxDepth=3)
+      // Matches main program: src/parsers/graphqlParser.ts:421-426
+      const extractedQuotes = extractQuotedTweets(result, visited, 0, 3);
+      quotedTweets.push(...extractedQuotes);
     }
   }
 
-  return { tweets, cursor, sortIndexByTweetId, terminated };
+  return { tweets, quotedTweets, cursor, sortIndexByTweetId, terminated };
+}
+
+function parseTweetDetailResponse(responseJson: any): TweetRecord | null {
+  // Try direct tweetResult path first
+  if (responseJson?.data?.tweetResult?.result) {
+    const result = responseJson.data.tweetResult.result;
+    if (result.__typename === "TweetTombstone") {
+      return null;
+    }
+    return parseTweetResult(result);
+  }
+
+  // Try threaded_conversation path
+  const instructions =
+    responseJson?.data?.threaded_conversation_with_injections_v2?.instructions;
+  if (Array.isArray(instructions)) {
+    for (const instruction of instructions) {
+      const entries = instruction?.entries;
+      if (!Array.isArray(entries)) continue;
+
+      for (const entry of entries) {
+        // Look for the main tweet (entry ID starts with "tweet-")
+        if (entry?.entryId?.startsWith("tweet-")) {
+          const result = entry?.content?.itemContent?.tweet_results?.result;
+          if (result) {
+            return parseTweetResult(result);
+          }
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 function isBookmarksGraphqlUrl(url: string): boolean {
   if (!url.includes("/i/api/graphql/")) return false;
   return url.includes("Bookmarks");
+}
+
+function isTweetDetailGraphqlUrl(url: string): boolean {
+  if (!url.includes("/i/api/graphql/")) return false;
+  return url.includes("TweetDetail");
+}
+
+async function maybeCaptureParentFromFetch(
+  request: Request,
+  response: Response,
+  bodyText: string | undefined,
+): Promise<void> {
+  if (!parentFetchTargetId || parentFetchCompleted) return;
+  if (!requestLooksForTweetId(request.url, bodyText, parentFetchTargetId)) return;
+
+  try {
+    if (!response.ok) {
+      completeParentFetch(null, `HTTP ${response.status}`);
+      return;
+    }
+
+    const contentType = safeString(response.headers.get("content-type"));
+    if (!contentType.includes("application/json")) {
+      completeParentFetch(null, `Non-JSON response (${response.status})`);
+      return;
+    }
+
+    const text = await response.clone().text();
+    let json: any;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      completeParentFetch(null, `JSON parse error (${response.status})`);
+      return;
+    }
+
+    const tweet = parseTweetDetailResponse(json);
+    completeParentFetch(tweet, tweet ? undefined : "Tweet unavailable or deleted");
+  } catch (err) {
+    completeParentFetch(
+      null,
+      err instanceof Error ? err.message : "Failed to capture TweetDetail response",
+    );
+  }
 }
 
 function sanitizeHeaders(headers: Headers): Record<string, string> {
@@ -402,15 +610,239 @@ function buildNextRequest(
   };
 }
 
+function buildTweetDetailRequest(
+  template: BookmarksRequestTemplate,
+  tweetId: string,
+): {
+  url: string;
+  init: RequestInit;
+} {
+  console.log("[x-bookmark] buildTweetDetailRequest using headers:", Object.keys(template.headers), template.headers);
+  if (template.method === "GET") {
+    const url = new URL(template.url);
+    const variablesRaw = url.searchParams.get("variables") || "{}";
+    const variables = JSON.parse(variablesRaw);
+    // Handle both tweetId and focalTweetId (TweetDetail uses focalTweetId)
+    variables.focalTweetId = tweetId;
+    variables.tweetId = tweetId;
+    // Remove any cursor/count that might be in the template
+    delete variables.cursor;
+    delete variables.count;
+    url.searchParams.set("variables", JSON.stringify(variables));
+    return {
+      url: url.toString(),
+      init: {
+        method: "GET",
+        credentials: "include",
+        headers: template.headers,
+      },
+    };
+  }
+
+  // POST request
+  const bodyRaw = template.body || "{}";
+  const parsed = JSON.parse(bodyRaw);
+  parsed.variables = parsed.variables || {};
+  // Handle both tweetId and focalTweetId (TweetDetail uses focalTweetId)
+  parsed.variables.focalTweetId = tweetId;
+  parsed.variables.tweetId = tweetId;
+  // Remove any cursor/count that might be in the template
+  delete parsed.variables.cursor;
+  delete parsed.variables.count;
+
+  return {
+    url: template.url,
+    init: {
+      method: "POST",
+      credentials: "include",
+      headers: template.headers,
+      body: JSON.stringify(parsed),
+    },
+  };
+}
+
 let bookmarksTemplate: BookmarksRequestTemplate | null = null;
+let tweetDetailTemplate: BookmarksRequestTemplate | null = null;
 let running = false;
 let stopRequested = false;
+
+// Known TweetDetail query ID - this may need updating if X changes their API
+// Format: /i/api/graphql/{queryId}/TweetDetail
+// Updated: 2025-12-31
+const FALLBACK_TWEET_DETAIL_QUERY_ID = "97JF30KziU00483E_8elBA";
+
+/**
+ * Try to derive a TweetDetail template from Bookmarks template
+ * Uses the same auth headers but with a different query endpoint
+ */
+function deriveTweetDetailTemplate(
+  bookmarksTemplate: BookmarksRequestTemplate,
+): BookmarksRequestTemplate | null {
+  try {
+    // Extract the base URL pattern from Bookmarks
+    // Bookmarks URL: https://x.com/i/api/graphql/{queryId}/Bookmarks
+    const bookmarksUrl = new URL(bookmarksTemplate.url);
+    const pathParts = bookmarksUrl.pathname.split("/");
+
+    // Find the graphql endpoint pattern
+    const graphqlIndex = pathParts.findIndex((p) => p === "graphql");
+    if (graphqlIndex === -1 || graphqlIndex + 2 >= pathParts.length) {
+      console.log("[x-bookmark] Cannot derive TweetDetail: unexpected URL pattern");
+      return null;
+    }
+
+    // Build TweetDetail URL with fallback query ID
+    const basePath = pathParts.slice(0, graphqlIndex + 1).join("/");
+    const tweetDetailPath = `${basePath}/${FALLBACK_TWEET_DETAIL_QUERY_ID}/TweetDetail`;
+
+    // Build variables for TweetDetail
+    const tweetDetailVariables = {
+      focalTweetId: "TWEET_ID_PLACEHOLDER",
+      with_rux_injections: false,
+      rankingMode: "Relevance",
+      includePromotedContent: true,
+      withCommunity: true,
+      withQuickPromoteEligibilityTweetFields: true,
+      withBirdwatchNotes: true,
+      withVoice: true,
+    };
+
+    // Build features (TweetDetail features - updated 2025-12-31)
+    const tweetDetailFeatures = {
+      rweb_video_screen_enabled: false,
+      profile_label_improvements_pcf_label_in_post_enabled: true,
+      responsive_web_profile_redirect_enabled: false,
+      rweb_tipjar_consumption_enabled: true,
+      verified_phone_label_enabled: false,
+      creator_subscriptions_tweet_preview_api_enabled: true,
+      responsive_web_graphql_timeline_navigation_enabled: true,
+      responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+      premium_content_api_read_enabled: false,
+      communities_web_enable_tweet_community_results_fetch: true,
+      c9s_tweet_anatomy_moderator_badge_enabled: true,
+      responsive_web_grok_analyze_button_fetch_trends_enabled: false,
+      responsive_web_grok_analyze_post_followups_enabled: true,
+      responsive_web_jetfuel_frame: true,
+      responsive_web_grok_share_attachment_enabled: true,
+      articles_preview_enabled: true,
+      responsive_web_edit_tweet_api_enabled: true,
+      graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
+      view_counts_everywhere_api_enabled: true,
+      longform_notetweets_consumption_enabled: true,
+      responsive_web_twitter_article_tweet_consumption_enabled: true,
+      tweet_awards_web_tipping_enabled: false,
+      responsive_web_grok_show_grok_translated_post: false,
+      responsive_web_grok_analysis_button_from_backend: true,
+      creator_subscriptions_quote_tweet_preview_enabled: false,
+      freedom_of_speech_not_reach_fetch_enabled: true,
+      standardized_nudges_misinfo: true,
+      tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
+      longform_notetweets_rich_text_read_enabled: true,
+      longform_notetweets_inline_media_enabled: true,
+      responsive_web_grok_image_annotation_enabled: true,
+      responsive_web_grok_imagine_annotation_enabled: true,
+      responsive_web_grok_community_note_auto_translation_is_enabled: false,
+      responsive_web_enhance_cards_enabled: false,
+    };
+
+    // Build fieldToggles (required for TweetDetail)
+    const fieldToggles = {
+      withArticleRichContentState: true,
+      withArticlePlainText: false,
+      withGrokAnalyze: false,
+      withDisallowedReplyControls: false,
+    };
+
+    // Build the full URL
+    const tweetDetailUrl = new URL(bookmarksUrl.origin + tweetDetailPath);
+    tweetDetailUrl.searchParams.set("variables", JSON.stringify(tweetDetailVariables));
+    tweetDetailUrl.searchParams.set("features", JSON.stringify(tweetDetailFeatures));
+    tweetDetailUrl.searchParams.set("fieldToggles", JSON.stringify(fieldToggles));
+
+    // Copy all headers from the captured template
+    // X may require specific headers like x-client-transaction-id
+    const allHeaders: Record<string, string> = { ...bookmarksTemplate.headers };
+
+    const derivedTemplate: BookmarksRequestTemplate = {
+      method: "GET",
+      url: tweetDetailUrl.toString(),
+      headers: allHeaders,
+    };
+
+    console.log("[x-bookmark] Derived TweetDetail template with headers:", Object.keys(allHeaders));
+    return derivedTemplate;
+  } catch (err) {
+    console.error("[x-bookmark] Failed to derive TweetDetail template:", err);
+    return null;
+  }
+}
+
+// XHR-based request function (X uses XHR, not fetch, for GraphQL requests)
+// This may help avoid 403 errors that occur with fetch()
+interface XHRResponse {
+  status: number;
+  statusText: string;
+  text: string;
+  headers: Record<string, string>;
+}
+
+function xhrRequest(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+): Promise<XHRResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url, true);
+    xhr.withCredentials = true;
+
+    // Set headers
+    for (const [key, value] of Object.entries(headers)) {
+      try {
+        xhr.setRequestHeader(key, value);
+      } catch (e) {
+        console.warn(`[x-bookmark] Failed to set header ${key}:`, e);
+      }
+    }
+
+    xhr.onload = function () {
+      const responseHeaders: Record<string, string> = {};
+      const headerStr = xhr.getAllResponseHeaders();
+      if (headerStr) {
+        const headerPairs = headerStr.trim().split("\r\n");
+        for (const pair of headerPairs) {
+          const idx = pair.indexOf(": ");
+          if (idx > 0) {
+            responseHeaders[pair.substring(0, idx).toLowerCase()] = pair.substring(idx + 2);
+          }
+        }
+      }
+      resolve({
+        status: xhr.status,
+        statusText: xhr.statusText,
+        text: xhr.responseText,
+        headers: responseHeaders,
+      });
+    };
+
+    xhr.onerror = function () {
+      reject(new Error("XHR network error"));
+    };
+
+    xhr.ontimeout = function () {
+      reject(new Error("XHR timeout"));
+    };
+
+    xhr.timeout = 30000; // 30 seconds
+    xhr.send();
+  });
+}
 
 let options: Required<StartOptions> = {
   delayMinMs: 2000,
   delayMaxMs: 5000,
   stagnantLimit: 4,
-  maxTweets: 100, // Default limit for testing, 0 = unlimited
+  maxTweets: 100, // Testing Phase 2
 };
 
 let resumeCursor: string | null = null;
@@ -419,10 +851,17 @@ const seenTweetIds = new Set<string>();
 const attemptedCursors = new Set<string>();
 let requestCount = 0;
 
+// Incremental early stop logic
+// Matches main program: src/interceptors/bookmarksInterceptor.ts:447-452
+const EARLY_STOP_THRESHOLD = 20;
+let consecutiveKnownCount = 0;
+let knownBookmarkIds: Set<string> = new Set();
+
 async function runBookmarksLoop(): Promise<void> {
   running = true;
   stopRequested = false;
   requestCount = 0;
+  consecutiveKnownCount = 0; // Reset for incremental early stop
 
   let cursor: string | null = resumeCursor;
   let stagnantCount = 0;
@@ -503,15 +942,52 @@ async function runBookmarksLoop(): Promise<void> {
       return acc;
     }, 0);
 
+    // Incremental early stop logic
+    // Matches main program: src/interceptors/bookmarksInterceptor.ts:521-541
+    if (knownBookmarkIds.size > 0) {
+      for (const tweet of parsed.tweets) {
+        if (knownBookmarkIds.has(tweet.id)) {
+          consecutiveKnownCount++;
+        } else {
+          consecutiveKnownCount = 0; // Reset on new bookmark
+        }
+      }
+
+      // Check for early stop
+      if (consecutiveKnownCount >= EARLY_STOP_THRESHOLD) {
+        postToExtension({
+          type: "BOOKMARKS_PAGE",
+          payload: {
+            cursor: parsed.cursor,
+            terminated: true,
+            tweets: parsed.tweets,
+            quotedTweets: parsed.quotedTweets,
+            sortIndexByTweetId: parsed.sortIndexByTweetId,
+            stats: {
+              newTweetIds,
+              newQuotedTweetIds: parsed.quotedTweets.length,
+              totalSeenTweetIds: seenTweetIds.size,
+              requestCount,
+            },
+          },
+        });
+        finalState = "done";
+        finalMessage = `Incremental: reached known bookmarks region (${consecutiveKnownCount} consecutive)`;
+        break;
+      }
+    }
+
     postToExtension({
       type: "BOOKMARKS_PAGE",
       payload: {
         cursor: parsed.cursor,
         terminated: parsed.terminated,
         tweets: parsed.tweets,
+        quotedTweets: parsed.quotedTweets,
         sortIndexByTweetId: parsed.sortIndexByTweetId,
         stats: {
           newTweetIds,
+          newQuotedTweetIds: parsed.quotedTweets.length,
           totalSeenTweetIds: seenTweetIds.size,
           requestCount,
         },
@@ -567,12 +1043,231 @@ async function runBookmarksLoop(): Promise<void> {
   }
   stopRequested = false;
   postState(finalState, finalMessage, resumeCursor);
+  // Note: Phase 2 auto-start is handled by background.ts after all API requests complete
+}
+
+interface ParentQueueEntry {
+  parentId: string;
+  childTweetIds: string[];
+}
+
+// Communicate with background.ts via postMessage for API calls
+// (pageScript can't directly call localhost API due to CSP)
+async function fetchPendingParentsViaBackground(
+  limit: number = 10,
+): Promise<ParentQueueEntry[]> {
+  return new Promise((resolve) => {
+    const requestId = `parent_queue_${Date.now()}_${Math.random()}`;
+
+    const handler = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      if (event.data?.source !== EXT_SOURCE) return;
+      if (event.data?.type !== "PARENT_QUEUE_RESPONSE") return;
+      if (event.data?.requestId !== requestId) return;
+
+      window.removeEventListener("message", handler);
+      resolve(event.data.pending || []);
+    };
+
+    window.addEventListener("message", handler);
+
+    // Request pending parents via extension messaging
+    postToExtension({
+      type: "GET_PENDING_PARENTS",
+      requestId,
+      limit,
+    });
+
+    // Timeout after 10 seconds
+    setTimeout(() => {
+      window.removeEventListener("message", handler);
+      resolve([]);
+    }, 10000);
+  });
+}
+
+async function runParentTweetsLoop(): Promise<void> {
+  running = true;
+  stopRequested = false;
+
+  let finalState: PageState = "done";
+  let finalMessage = "Phase 2 complete";
+  let fetchedCount = 0;
+  let failedCount = 0;
+
+  // Get or derive TweetDetail template
+  let activeTemplate = tweetDetailTemplate;
+
+  if (!activeTemplate && bookmarksTemplate) {
+    console.log("[x-bookmark] No TweetDetail template, trying to derive from Bookmarks...");
+    activeTemplate = deriveTweetDetailTemplate(bookmarksTemplate);
+    if (activeTemplate) {
+      tweetDetailTemplate = activeTemplate;
+      postToExtension({
+        type: "DETAIL_TEMPLATE_CAPTURED",
+        payload: { template: activeTemplate },
+      });
+    }
+  }
+
+  if (!activeTemplate) {
+    postState(
+      "phase2_waiting",
+      "Waiting for TweetDetail template... Visit any tweet page to capture it.",
+      null,
+    );
+
+    // Wait for template with timeout
+    const maxWait = 60000; // 60 seconds
+    const start = Date.now();
+    while (!tweetDetailTemplate && Date.now() - start < maxWait && !stopRequested) {
+      await sleep(500);
+    }
+
+    activeTemplate = tweetDetailTemplate;
+    if (!activeTemplate) {
+      finalState = "error";
+      finalMessage = "TweetDetail template not captured. Visit a tweet page first.";
+      running = false;
+      postState(finalState, finalMessage, null);
+      return;
+    }
+  }
+
+  postState("phase2_running", "Fetching parent tweets...", null);
+
+  while (!stopRequested) {
+    // Fetch pending parent IDs via background.ts (CSP blocks direct localhost access)
+    const pending = await fetchPendingParentsViaBackground(5);
+    if (pending.length === 0) {
+      finalState = "done";
+      finalMessage = `Phase 2 complete: ${fetchedCount} fetched, ${failedCount} failed`;
+      break;
+    }
+
+    for (const entry of pending) {
+      if (stopRequested) break;
+
+      const { parentId } = entry;
+      console.log(`[x-bookmark] Fetching parent tweet: ${parentId}`);
+
+      try {
+        const { url, init } = buildTweetDetailRequest(activeTemplate!, parentId);
+
+        // Add delay before request
+        const delay = jitterDelay(options.delayMinMs, options.delayMaxMs);
+        await sleep(delay);
+
+        console.log(`[x-bookmark] Requesting TweetDetail (XHR):`, url.substring(0, 150));
+
+        // Use XHR instead of fetch (X uses XHR for GraphQL requests)
+        const headers = init.headers as Record<string, string>;
+        const res = await xhrRequest(url, init.method || "GET", headers);
+        console.log(`[x-bookmark] TweetDetail response status:`, res.status);
+        const contentType = res.headers["content-type"] || "";
+
+        // Check for HTTP errors first
+        if (res.status < 200 || res.status >= 300) {
+          console.error(`[x-bookmark] HTTP error for ${parentId}:`, {
+            status: res.status,
+            statusText: res.statusText,
+            contentType,
+            body: res.text.substring(0, 500),
+          });
+          postToExtension({
+            type: "PARENT_TWEET_RESULT",
+            payload: { parentId, tweet: null, error: `HTTP ${res.status}: ${res.text.substring(0, 100)}` },
+          });
+          failedCount++;
+          continue;
+        }
+
+        if (!contentType.includes("application/json")) {
+          console.error(`[x-bookmark] Non-JSON response for ${parentId}:`, {
+            status: res.status,
+            contentType,
+            body: res.text.substring(0, 500),
+          });
+          postToExtension({
+            type: "PARENT_TWEET_RESULT",
+            payload: { parentId, tweet: null, error: `Non-JSON response (${res.status}): ${res.text.substring(0, 100)}` },
+          });
+          failedCount++;
+          continue;
+        }
+
+        const text = res.text;
+        let json: any;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          console.error(`[x-bookmark] JSON parse error for ${parentId}`);
+          postToExtension({
+            type: "PARENT_TWEET_RESULT",
+            payload: { parentId, tweet: null, error: "JSON parse error" },
+          });
+          failedCount++;
+          continue;
+        }
+
+        const tweet = parseTweetDetailResponse(json);
+        if (tweet) {
+          console.log(`[x-bookmark] Successfully fetched parent: ${parentId}`);
+          fetchedCount++;
+        } else {
+          console.log(`[x-bookmark] Parent unavailable: ${parentId}`);
+          failedCount++;
+        }
+
+        // Send result to extension (which forwards to API)
+        postToExtension({
+          type: "PARENT_TWEET_RESULT",
+          payload: {
+            parentId,
+            tweet,
+            error: tweet ? undefined : "Tweet unavailable or deleted",
+          },
+        });
+
+        postState(
+          "phase2_running",
+          `Fetching parent tweets... (${fetchedCount} fetched, ${failedCount} failed)`,
+          null,
+        );
+      } catch (err) {
+        console.error(`[x-bookmark] Error fetching parent ${parentId}:`, err);
+        postToExtension({
+          type: "PARENT_TWEET_RESULT",
+          payload: {
+            parentId,
+            tweet: null,
+            error: err instanceof Error ? err.message : "Unknown error",
+          },
+        });
+        failedCount++;
+      }
+    }
+  }
+
+  running = false;
+  if (stopRequested) {
+    finalState = "stopped";
+    finalMessage = `Phase 2 stopped: ${fetchedCount} fetched, ${failedCount} failed`;
+  }
+  stopRequested = false;
+  postState(finalState, finalMessage, null);
 }
 
 function maybeCaptureTemplate(request: Request, bodyText?: string): void {
   const template = buildTemplateFromRequest(request, bodyText);
   bookmarksTemplate = template;
   postToExtension({ type: "TEMPLATE_CAPTURED", payload: { template } });
+}
+
+function maybeCaptureDetailTemplate(request: Request, bodyText?: string): void {
+  const template = buildTemplateFromRequest(request, bodyText);
+  tweetDetailTemplate = template;
+  postToExtension({ type: "DETAIL_TEMPLATE_CAPTURED", payload: { template } });
 }
 
 function isExtensionCommand(data: unknown): data is ExtensionToPageMessage {
@@ -624,8 +1319,47 @@ if (!alreadyInjected) {
       if (typeof resume?.cursor !== "undefined") {
         resumeCursor = resume.cursor || null;
       }
+      // Set known bookmark IDs for incremental early stop
+      if (resume?.knownBookmarkIds && Array.isArray(resume.knownBookmarkIds)) {
+        knownBookmarkIds = new Set(resume.knownBookmarkIds);
+        console.log(`[x-bookmark] Incremental mode: ${knownBookmarkIds.size} known bookmarks`);
+      } else {
+        knownBookmarkIds.clear();
+      }
 
       void runBookmarksLoop();
+      return;
+    }
+
+    if (payload.command === "START_PHASE2") {
+      if (running) return;
+      const nextOptions = payload.options || {};
+      options = {
+        delayMinMs:
+          typeof nextOptions.delayMinMs === "number"
+            ? nextOptions.delayMinMs
+            : options.delayMinMs,
+        delayMaxMs:
+          typeof nextOptions.delayMaxMs === "number"
+            ? nextOptions.delayMaxMs
+            : options.delayMaxMs,
+        stagnantLimit:
+          typeof nextOptions.stagnantLimit === "number"
+            ? nextOptions.stagnantLimit
+            : options.stagnantLimit,
+        maxTweets:
+          typeof nextOptions.maxTweets === "number"
+            ? nextOptions.maxTweets
+            : options.maxTweets,
+      };
+
+      const resume = payload.resume;
+      if (resume?.template) {
+        tweetDetailTemplate = resume.template;
+      }
+
+      void runParentTweetsLoop();
+      return;
     }
   });
 
@@ -648,6 +1382,7 @@ if (!alreadyInjected) {
       }
 
       const looksLikeBookmarks = isBookmarksGraphqlUrl(url);
+      const looksLikeTweetDetail = isTweetDetailGraphqlUrl(url);
 
       if (looksLikeBookmarks) {
         console.log(
@@ -656,8 +1391,18 @@ if (!alreadyInjected) {
         );
       }
 
+      if (looksLikeTweetDetail) {
+        console.log(
+          "[x-bookmark] TweetDetail request detected!",
+          url.substring(0, 150),
+        );
+      }
+
       let bodyText: string | undefined;
-      if (looksLikeBookmarks && request.method.toUpperCase() === "POST") {
+      if (
+        (looksLikeBookmarks || looksLikeTweetDetail) &&
+        request.method.toUpperCase() === "POST"
+      ) {
         try {
           bodyText = await request.clone().text();
         } catch {
@@ -667,18 +1412,40 @@ if (!alreadyInjected) {
 
       const response = await originalFetch(request);
 
-      if (!looksLikeBookmarks) {
-        return response;
+      // Capture Bookmarks template
+      if (looksLikeBookmarks && !bookmarksTemplate) {
+        try {
+          console.log("[x-bookmark] Capturing Bookmarks template...");
+          maybeCaptureTemplate(request, bodyText);
+          console.log(
+            "[x-bookmark] Bookmarks template captured:",
+            !!bookmarksTemplate,
+          );
+        } catch (err) {
+          console.error("[x-bookmark] Error capturing Bookmarks template:", err);
+        }
       }
 
-      try {
-        if (!bookmarksTemplate) {
-          console.log("[x-bookmark] Capturing template...");
-          maybeCaptureTemplate(request, bodyText);
-          console.log("[x-bookmark] Template captured:", !!bookmarksTemplate);
+      // Capture TweetDetail template
+      if (looksLikeTweetDetail && !tweetDetailTemplate) {
+        try {
+          console.log("[x-bookmark] Capturing TweetDetail template...");
+          maybeCaptureDetailTemplate(request, bodyText);
+          console.log(
+            "[x-bookmark] TweetDetail template captured:",
+            !!tweetDetailTemplate,
+          );
+        } catch (err) {
+          console.error(
+            "[x-bookmark] Error capturing TweetDetail template:",
+            err,
+          );
         }
-      } catch (err) {
-        console.error("[x-bookmark] Error capturing template:", err);
+      }
+
+      // Parent tweet capture mode: capture X's own TweetDetail response (no manual requests)
+      if (looksLikeTweetDetail && parentFetchTargetId && !parentFetchCompleted) {
+        void maybeCaptureParentFromFetch(request, response, bodyText);
       }
 
       return response;
@@ -725,13 +1492,17 @@ if (!alreadyInjected) {
           );
         }
 
-        if (isBookmarksGraphqlUrl(url)) {
-          console.log("[x-bookmark] XHR Bookmarks request detected!");
-
+        const captureXhrTemplate = (
+          templateVar: "bookmarks" | "tweetDetail",
+        ) => {
           this.addEventListener("load", () => {
             try {
-              if (!bookmarksTemplate) {
-                console.log("[x-bookmark] Capturing XHR template...");
+              const currentTemplate =
+                templateVar === "bookmarks"
+                  ? bookmarksTemplate
+                  : tweetDetailTemplate;
+              if (!currentTemplate) {
+                console.log(`[x-bookmark] Capturing XHR ${templateVar} template...`);
                 // Build template from XHR
                 const template: BookmarksRequestTemplate = {
                   method: this._method.toUpperCase() as "GET" | "POST",
@@ -754,17 +1525,79 @@ if (!alreadyInjected) {
                   }
                 }
 
-                bookmarksTemplate = template;
-                postToExtension({
-                  type: "TEMPLATE_CAPTURED",
-                  payload: { template },
-                });
-                console.log("[x-bookmark] XHR Template captured!");
+                console.log(`[x-bookmark] Captured headers for ${templateVar}:`, Object.keys(template.headers));
+
+                if (templateVar === "bookmarks") {
+                  bookmarksTemplate = template;
+                  postToExtension({
+                    type: "TEMPLATE_CAPTURED",
+                    payload: { template },
+                  });
+                } else {
+                  tweetDetailTemplate = template;
+                  postToExtension({
+                    type: "DETAIL_TEMPLATE_CAPTURED",
+                    payload: { template },
+                  });
+                }
+                console.log(`[x-bookmark] XHR ${templateVar} template captured!`);
               }
             } catch (err) {
-              console.error("[x-bookmark] Error capturing XHR template:", err);
+              console.error(
+                `[x-bookmark] Error capturing XHR ${templateVar} template:`,
+                err,
+              );
             }
           });
+        };
+
+        if (isBookmarksGraphqlUrl(url)) {
+          console.log("[x-bookmark] XHR Bookmarks request detected!");
+          captureXhrTemplate("bookmarks");
+        }
+
+        if (isTweetDetailGraphqlUrl(url)) {
+          console.log("[x-bookmark] XHR TweetDetail request detected!");
+          captureXhrTemplate("tweetDetail");
+
+          // Parent tweet capture mode: capture X's own TweetDetail response for the current tweet page.
+          if (
+            parentFetchTargetId &&
+            !parentFetchCompleted &&
+            requestLooksForTweetId(url, this._requestBody, parentFetchTargetId)
+          ) {
+            this.addEventListener("load", () => {
+              if (!parentFetchTargetId || parentFetchCompleted) return;
+
+              try {
+                const status = this.status;
+                if (status < 200 || status >= 300) {
+                  completeParentFetch(null, `HTTP ${status}`);
+                  return;
+                }
+
+                const text = this.responseText;
+                let json: any;
+                try {
+                  json = JSON.parse(text);
+                } catch {
+                  completeParentFetch(null, `JSON parse error (${status})`);
+                  return;
+                }
+
+                const tweet = parseTweetDetailResponse(json);
+                completeParentFetch(
+                  tweet,
+                  tweet ? undefined : "Tweet unavailable or deleted",
+                );
+              } catch (err) {
+                completeParentFetch(
+                  null,
+                  err instanceof Error ? err.message : "Failed to parse TweetDetail response",
+                );
+              }
+            });
+          }
         }
 
         super.send(body);
@@ -775,5 +1608,12 @@ if (!alreadyInjected) {
     console.log("[x-bookmark] Hooked into XMLHttpRequest");
 
     postState("idle", "Injected", null);
+
+    // If this is a dedicated parent-tweet fetch page, fail fast instead of hanging forever.
+    if (parentFetchTargetId) {
+      parentFetchTimeoutId = window.setTimeout(() => {
+        completeParentFetch(null, "Timed out waiting for TweetDetail response");
+      }, 30000);
+    }
   })();
 }

@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { bookmarksApi } from '../services/api';
+import type { PaginationParams } from '../services/api';
 
-export function useBookmarks(search?: string, sortBy?: string, sortOrder?: string) {
+export function useBookmarks(params: PaginationParams = {}) {
   return useQuery({
-    queryKey: ['bookmarks', search, sortBy, sortOrder],
-    queryFn: () => bookmarksApi.getAll(search, sortBy, sortOrder),
+    queryKey: ['bookmarks', params.search, params.sortBy, params.sortOrder, params.limit, params.offset],
+    queryFn: () => bookmarksApi.getAll(params),
   });
 }
 

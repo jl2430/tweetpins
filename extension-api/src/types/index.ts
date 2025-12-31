@@ -57,9 +57,11 @@ export interface BookmarksPagePayload {
   cursor: string | null;
   terminated: boolean;
   tweets: TweetRecord[];
+  quotedTweets?: TweetRecord[];
   sortIndexByTweetId: Record<string, string>;
   stats: {
     newTweetIds: number;
+    newQuotedTweetIds?: number;
     totalSeenTweetIds: number;
     requestCount: number;
   };
@@ -86,6 +88,14 @@ export interface BookmarkWithTweet {
   mainTweet: TweetRecord;
 }
 
+export interface BookmarkDetailResponse {
+  bookmark: BookmarkRecord | null;
+  mainTweet: TweetRecord;
+  replyToTweet?: TweetRecord;  // Parent tweet for replies
+  quotedTweets: TweetRecord[];  // Recursive quote chain (max 3 levels)
+  threadTweets: TweetRecord[];
+}
+
 export interface StatsResponse {
   totalBookmarks: number;
   totalTweets: number;
@@ -96,4 +106,18 @@ export interface StatsResponse {
 export interface UpsertResult {
   inserted: { tweets: number; bookmarks: number };
   duplicates: { tweets: number; bookmarks: number };
+}
+
+export interface ParentQueueEntry {
+  parentId: string;
+  status: 'pending' | 'fetched' | 'failed';
+  childTweetIds: string[];
+  error?: string;
+  fetchedAt?: string;
+}
+
+export interface ParentResultPayload {
+  parentId: string;
+  tweet?: TweetRecord | null;
+  error?: string;
 }

@@ -34,6 +34,10 @@ export function buildBookmarkRecord(
   }
 
   const bookmarkedAt = options.bookmarkedAt || new Date();
+  const quotedTweetsComplete =
+    quotedTweets.length > 0 || !mainTweet.relationships.quotedTweetId;
+  const conversationThreadComplete =
+    !mainTweet.relationships.isReply || !!parentTweet;
 
   return {
     id: `bookmark_${mainTweet.id}`,
@@ -41,11 +45,11 @@ export function buildBookmarkRecord(
     bookmarkedAt,
     sortIndex: options.sortIndex,
     relatedTweetIds,
-    isFullyExtracted: true,
+    isFullyExtracted: quotedTweetsComplete && conversationThreadComplete,
     extractionStatus: {
       mainTweet: true,
-      quotedTweets: quotedTweets.length > 0 || !mainTweet.relationships.quotedTweetId,
-      conversationThread: !mainTweet.relationships.isReply || !!parentTweet,
+      quotedTweets: quotedTweetsComplete,
+      conversationThread: conversationThreadComplete,
     },
     lastUpdated: new Date(),
     errors: undefined,
@@ -67,6 +71,10 @@ export function updateBookmarkWithParent(
       updatedBookmark.relatedTweetIds.push(parentTweet.id);
     }
     updatedBookmark.extractionStatus.conversationThread = true;
+    updatedBookmark.isFullyExtracted =
+      updatedBookmark.extractionStatus.mainTweet &&
+      updatedBookmark.extractionStatus.quotedTweets &&
+      updatedBookmark.extractionStatus.conversationThread;
   } else if (error) {
     updatedBookmark.errors = updatedBookmark.errors || [];
     updatedBookmark.errors.push(error);

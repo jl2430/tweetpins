@@ -19,6 +19,13 @@ function compareBigInt(a: bigint, b: bigint): number {
   return a < b ? -1 : 1;
 }
 
+/**
+ * Escape special regex characters to prevent ReDoS attacks
+ */
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export class DatabaseService {
   private tweetsDb: Datastore<Tweet>;
   private bookmarksDb: Datastore<Bookmark>;
@@ -35,16 +42,56 @@ export class DatabaseService {
     });
   }
 
+  private async buildBookmarkDetail(bookmark: Bookmark): Promise<BookmarkDetail | null> {
+    const mainTweet = await this.tweetsDb.findOne({ id: bookmark.tweetId });
+    if (!mainTweet) {
+      return null;
+    }
+
+    // Get reply-to tweet (parent) if this is a reply
+    let replyToTweet: Tweet | undefined;
+    if (mainTweet.relationships.isReply && mainTweet.relationships.replyToId) {
+      const parentTweet = await this.tweetsDb.findOne({
+        id: mainTweet.relationships.replyToId,
+      });
+      if (parentTweet) {
+        replyToTweet = parentTweet;
+      }
+    }
+
+    // Get quoted tweet chain (separate section in UI)
+    const quotedTweets = await this.getQuotedChain(mainTweet);
+    const excludedThreadTweetIds = new Set(quotedTweets.map(t => t.id));
+    if (replyToTweet) {
+      excludedThreadTweetIds.add(replyToTweet.id);
+    }
+
+    // Get thread tweets (exclude quoted tweets + replyToTweet to avoid duplicates)
+    const threadTweetIds = (bookmark.relatedTweetIds || []).filter(
+      id => !excludedThreadTweetIds.has(id)
+    );
+    const threadTweets = await this.getThreadTweets(threadTweetIds);
+
+    return {
+      bookmark,
+      mainTweet,
+      replyToTweet,
+      quotedTweets,
+      threadTweets,
+    };
+  }
+
   /**
-   * Get all bookmarks with their main tweets
-   * Supports search filtering and sorting
+   * Get bookmarks with their main tweets
+   * Supports search filtering, sorting, and pagination
    */
   async getBookmarks(options: {
     search?: string;
     limit?: number;
+    offset?: number;
     sortBy?: 'bookmarkedAt' | 'createdAt';
     sortOrder?: 'asc' | 'desc';
-  } = {}): Promise<BookmarkWithTweet[]> {
+  } = {}): Promise<{ data: BookmarkWithTweet[]; total: number }> {
     // Get all bookmarks
     const bookmarks = await this.bookmarksDb.find({});
 
@@ -52,9 +99,10 @@ export class DatabaseService {
     const tweetIds = bookmarks.map(b => b.tweetId);
     let tweets = await this.tweetsDb.find({ id: { $in: tweetIds } });
 
-    // Apply search filter if provided
+    // Apply search filter if provided (escape regex to prevent ReDoS)
     if (options.search && options.search.trim()) {
-      const searchRegex = new RegExp(options.search.trim(), 'i');
+      const escapedSearch = escapeRegex(options.search.trim());
+      const searchRegex = new RegExp(escapedSearch, 'i');
       tweets = tweets.filter(tweet =>
         searchRegex.test(tweet.content.text) ||
         searchRegex.test(tweet.author.username) ||
@@ -117,12 +165,15 @@ export class DatabaseService {
       return sortMultiplier * a.bookmark.tweetId.localeCompare(b.bookmark.tweetId);
     });
 
-    // Apply limit if provided
-    if (options.limit && options.limit > 0) {
-      return results.slice(0, options.limit);
-    }
+    // Store total count before pagination
+    const total = results.length;
 
-    return results;
+    // Apply offset and limit for pagination
+    const offset = options.offset ?? 0;
+    const limit = options.limit ?? total;
+    const paginatedResults = results.slice(offset, offset + limit);
+
+    return { data: paginatedResults, total };
   }
 
   /**
@@ -134,35 +185,19 @@ export class DatabaseService {
       return null;
     }
 
-    const mainTweet = await this.tweetsDb.findOne({ id: bookmark.tweetId });
-    if (!mainTweet) {
+    return await this.buildBookmarkDetail(bookmark);
+  }
+
+  /**
+   * Get bookmark detail by tweetId (more convenient for UI routing)
+   */
+  async getBookmarkDetailByTweetId(tweetId: string): Promise<BookmarkDetail | null> {
+    const bookmark = await this.bookmarksDb.findOne({ tweetId });
+    if (!bookmark) {
       return null;
     }
 
-    // Get reply to tweet if this is a reply
-    let replyToTweet: Tweet | undefined;
-    if (mainTweet.relationships.isReply && mainTweet.relationships.replyToId) {
-      const parentTweet = await this.tweetsDb.findOne({
-        id: mainTweet.relationships.replyToId
-      });
-      if (parentTweet) {
-        replyToTweet = parentTweet;
-      }
-    }
-
-    // Get quoted tweet chain
-    const quotedTweets = await this.getQuotedChain(mainTweet);
-
-    // Get thread tweets
-    const threadTweets = await this.getThreadTweets(bookmark.relatedTweetIds);
-
-    return {
-      bookmark,
-      mainTweet,
-      replyToTweet,
-      quotedTweets,
-      threadTweets,
-    };
+    return await this.buildBookmarkDetail(bookmark);
   }
 
   /**
