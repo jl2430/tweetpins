@@ -1,4 +1,4 @@
-const EXT_SOURCE = "x-bookmark-extension";
+const EXT_SOURCE = "tweetpins-extension";
 const PAGE_SCRIPT_FLAG = "__xBookmarkExtensionPageScriptInjectedV1";
 const alreadyInjected = Boolean((window as any)[PAGE_SCRIPT_FLAG]);
 if (!alreadyInjected) {
@@ -617,7 +617,7 @@ function buildTweetDetailRequest(
   url: string;
   init: RequestInit;
 } {
-  console.log("[x-bookmark] buildTweetDetailRequest using headers:", Object.keys(template.headers), template.headers);
+  console.log("[tweetpins] buildTweetDetailRequest using headers:", Object.keys(template.headers), template.headers);
   if (template.method === "GET") {
     const url = new URL(template.url);
     const variablesRaw = url.searchParams.get("variables") || "{}";
@@ -687,7 +687,7 @@ function deriveTweetDetailTemplate(
     // Find the graphql endpoint pattern
     const graphqlIndex = pathParts.findIndex((p) => p === "graphql");
     if (graphqlIndex === -1 || graphqlIndex + 2 >= pathParts.length) {
-      console.log("[x-bookmark] Cannot derive TweetDetail: unexpected URL pattern");
+      console.log("[tweetpins] Cannot derive TweetDetail: unexpected URL pattern");
       return null;
     }
 
@@ -769,10 +769,10 @@ function deriveTweetDetailTemplate(
       headers: allHeaders,
     };
 
-    console.log("[x-bookmark] Derived TweetDetail template with headers:", Object.keys(allHeaders));
+    console.log("[tweetpins] Derived TweetDetail template with headers:", Object.keys(allHeaders));
     return derivedTemplate;
   } catch (err) {
-    console.error("[x-bookmark] Failed to derive TweetDetail template:", err);
+    console.error("[tweetpins] Failed to derive TweetDetail template:", err);
     return null;
   }
 }
@@ -801,7 +801,7 @@ function xhrRequest(
       try {
         xhr.setRequestHeader(key, value);
       } catch (e) {
-        console.warn(`[x-bookmark] Failed to set header ${key}:`, e);
+        console.warn(`[tweetpins] Failed to set header ${key}:`, e);
       }
     }
 
@@ -1099,7 +1099,7 @@ async function runParentTweetsLoop(): Promise<void> {
   let activeTemplate = tweetDetailTemplate;
 
   if (!activeTemplate && bookmarksTemplate) {
-    console.log("[x-bookmark] No TweetDetail template, trying to derive from Bookmarks...");
+    console.log("[tweetpins] No TweetDetail template, trying to derive from Bookmarks...");
     activeTemplate = deriveTweetDetailTemplate(bookmarksTemplate);
     if (activeTemplate) {
       tweetDetailTemplate = activeTemplate;
@@ -1149,7 +1149,7 @@ async function runParentTweetsLoop(): Promise<void> {
       if (stopRequested) break;
 
       const { parentId } = entry;
-      console.log(`[x-bookmark] Fetching parent tweet: ${parentId}`);
+      console.log(`[tweetpins] Fetching parent tweet: ${parentId}`);
 
       try {
         const { url, init } = buildTweetDetailRequest(activeTemplate!, parentId);
@@ -1158,17 +1158,17 @@ async function runParentTweetsLoop(): Promise<void> {
         const delay = jitterDelay(options.delayMinMs, options.delayMaxMs);
         await sleep(delay);
 
-        console.log(`[x-bookmark] Requesting TweetDetail (XHR):`, url.substring(0, 150));
+        console.log(`[tweetpins] Requesting TweetDetail (XHR):`, url.substring(0, 150));
 
         // Use XHR instead of fetch (X uses XHR for GraphQL requests)
         const headers = init.headers as Record<string, string>;
         const res = await xhrRequest(url, init.method || "GET", headers);
-        console.log(`[x-bookmark] TweetDetail response status:`, res.status);
+        console.log(`[tweetpins] TweetDetail response status:`, res.status);
         const contentType = res.headers["content-type"] || "";
 
         // Check for HTTP errors first
         if (res.status < 200 || res.status >= 300) {
-          console.error(`[x-bookmark] HTTP error for ${parentId}:`, {
+          console.error(`[tweetpins] HTTP error for ${parentId}:`, {
             status: res.status,
             statusText: res.statusText,
             contentType,
@@ -1183,7 +1183,7 @@ async function runParentTweetsLoop(): Promise<void> {
         }
 
         if (!contentType.includes("application/json")) {
-          console.error(`[x-bookmark] Non-JSON response for ${parentId}:`, {
+          console.error(`[tweetpins] Non-JSON response for ${parentId}:`, {
             status: res.status,
             contentType,
             body: res.text.substring(0, 500),
@@ -1201,7 +1201,7 @@ async function runParentTweetsLoop(): Promise<void> {
         try {
           json = JSON.parse(text);
         } catch {
-          console.error(`[x-bookmark] JSON parse error for ${parentId}`);
+          console.error(`[tweetpins] JSON parse error for ${parentId}`);
           postToExtension({
             type: "PARENT_TWEET_RESULT",
             payload: { parentId, tweet: null, error: "JSON parse error" },
@@ -1212,10 +1212,10 @@ async function runParentTweetsLoop(): Promise<void> {
 
         const tweet = parseTweetDetailResponse(json);
         if (tweet) {
-          console.log(`[x-bookmark] Successfully fetched parent: ${parentId}`);
+          console.log(`[tweetpins] Successfully fetched parent: ${parentId}`);
           fetchedCount++;
         } else {
-          console.log(`[x-bookmark] Parent unavailable: ${parentId}`);
+          console.log(`[tweetpins] Parent unavailable: ${parentId}`);
           failedCount++;
         }
 
@@ -1235,7 +1235,7 @@ async function runParentTweetsLoop(): Promise<void> {
           null,
         );
       } catch (err) {
-        console.error(`[x-bookmark] Error fetching parent ${parentId}:`, err);
+        console.error(`[tweetpins] Error fetching parent ${parentId}:`, err);
         postToExtension({
           type: "PARENT_TWEET_RESULT",
           payload: {
@@ -1322,7 +1322,7 @@ if (!alreadyInjected) {
       // Set known bookmark IDs for incremental early stop
       if (resume?.knownBookmarkIds && Array.isArray(resume.knownBookmarkIds)) {
         knownBookmarkIds = new Set(resume.knownBookmarkIds);
-        console.log(`[x-bookmark] Incremental mode: ${knownBookmarkIds.size} known bookmarks`);
+        console.log(`[tweetpins] Incremental mode: ${knownBookmarkIds.size} known bookmarks`);
       } else {
         knownBookmarkIds.clear();
       }
@@ -1378,7 +1378,7 @@ if (!alreadyInjected) {
 
       // Debug: log all graphql requests
       if (url.includes("/i/api/graphql/")) {
-        console.log("[x-bookmark] GraphQL request:", url.substring(0, 150));
+        console.log("[tweetpins] GraphQL request:", url.substring(0, 150));
       }
 
       const looksLikeBookmarks = isBookmarksGraphqlUrl(url);
@@ -1386,14 +1386,14 @@ if (!alreadyInjected) {
 
       if (looksLikeBookmarks) {
         console.log(
-          "[x-bookmark] Bookmarks request detected!",
+          "[tweetpins] Bookmarks request detected!",
           url.substring(0, 150),
         );
       }
 
       if (looksLikeTweetDetail) {
         console.log(
-          "[x-bookmark] TweetDetail request detected!",
+          "[tweetpins] TweetDetail request detected!",
           url.substring(0, 150),
         );
       }
@@ -1415,29 +1415,29 @@ if (!alreadyInjected) {
       // Capture Bookmarks template
       if (looksLikeBookmarks && !bookmarksTemplate) {
         try {
-          console.log("[x-bookmark] Capturing Bookmarks template...");
+          console.log("[tweetpins] Capturing Bookmarks template...");
           maybeCaptureTemplate(request, bodyText);
           console.log(
-            "[x-bookmark] Bookmarks template captured:",
+            "[tweetpins] Bookmarks template captured:",
             !!bookmarksTemplate,
           );
         } catch (err) {
-          console.error("[x-bookmark] Error capturing Bookmarks template:", err);
+          console.error("[tweetpins] Error capturing Bookmarks template:", err);
         }
       }
 
       // Capture TweetDetail template
       if (looksLikeTweetDetail && !tweetDetailTemplate) {
         try {
-          console.log("[x-bookmark] Capturing TweetDetail template...");
+          console.log("[tweetpins] Capturing TweetDetail template...");
           maybeCaptureDetailTemplate(request, bodyText);
           console.log(
-            "[x-bookmark] TweetDetail template captured:",
+            "[tweetpins] TweetDetail template captured:",
             !!tweetDetailTemplate,
           );
         } catch (err) {
           console.error(
-            "[x-bookmark] Error capturing TweetDetail template:",
+            "[tweetpins] Error capturing TweetDetail template:",
             err,
           );
         }
@@ -1487,7 +1487,7 @@ if (!alreadyInjected) {
         // Debug log
         if (url.includes("/i/api/graphql/")) {
           console.log(
-            "[x-bookmark] XHR GraphQL request:",
+            "[tweetpins] XHR GraphQL request:",
             url.substring(0, 150),
           );
         }
@@ -1502,7 +1502,7 @@ if (!alreadyInjected) {
                   ? bookmarksTemplate
                   : tweetDetailTemplate;
               if (!currentTemplate) {
-                console.log(`[x-bookmark] Capturing XHR ${templateVar} template...`);
+                console.log(`[tweetpins] Capturing XHR ${templateVar} template...`);
                 // Build template from XHR
                 const template: BookmarksRequestTemplate = {
                   method: this._method.toUpperCase() as "GET" | "POST",
@@ -1525,7 +1525,7 @@ if (!alreadyInjected) {
                   }
                 }
 
-                console.log(`[x-bookmark] Captured headers for ${templateVar}:`, Object.keys(template.headers));
+                console.log(`[tweetpins] Captured headers for ${templateVar}:`, Object.keys(template.headers));
 
                 if (templateVar === "bookmarks") {
                   bookmarksTemplate = template;
@@ -1540,11 +1540,11 @@ if (!alreadyInjected) {
                     payload: { template },
                   });
                 }
-                console.log(`[x-bookmark] XHR ${templateVar} template captured!`);
+                console.log(`[tweetpins] XHR ${templateVar} template captured!`);
               }
             } catch (err) {
               console.error(
-                `[x-bookmark] Error capturing XHR ${templateVar} template:`,
+                `[tweetpins] Error capturing XHR ${templateVar} template:`,
                 err,
               );
             }
@@ -1552,12 +1552,12 @@ if (!alreadyInjected) {
         };
 
         if (isBookmarksGraphqlUrl(url)) {
-          console.log("[x-bookmark] XHR Bookmarks request detected!");
+          console.log("[tweetpins] XHR Bookmarks request detected!");
           captureXhrTemplate("bookmarks");
         }
 
         if (isTweetDetailGraphqlUrl(url)) {
-          console.log("[x-bookmark] XHR TweetDetail request detected!");
+          console.log("[tweetpins] XHR TweetDetail request detected!");
           captureXhrTemplate("tweetDetail");
 
           // Parent tweet capture mode: capture X's own TweetDetail response for the current tweet page.
@@ -1605,7 +1605,7 @@ if (!alreadyInjected) {
     }
 
     (window as any).XMLHttpRequest = HookedXHR;
-    console.log("[x-bookmark] Hooked into XMLHttpRequest");
+    console.log("[tweetpins] Hooked into XMLHttpRequest");
 
     postState("idle", "Injected", null);
 

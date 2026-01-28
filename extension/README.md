@@ -1,4 +1,4 @@
-# X Bookmark Extractor Extension (MV3)
+# TweetPins Extractor Extension (MV3)
 
 基于 `BROWSER_EXTENSION_PLAN.md` 的 MVP（Phase 1）：在已登录 X 的浏览器会话内，通过复用 GraphQL 请求模板 + cursor 分页抓取 `https://x.com/i/bookmarks` 全量书签，并将结果落到扩展侧 IndexedDB，支持导出 NDJSON。
 

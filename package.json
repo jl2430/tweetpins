@@ -1,7 +1,7 @@
 {
-  "name": "x-bookmark-extractor",
+  "name": "tweetpins-extractor",
   "version": "0.1.0",
-  "description": "X(Twitter) bookmark extractor with Playwright automation",
+  "description": "TweetPins: X/Twitter bookmark extractor with Playwright automation",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",

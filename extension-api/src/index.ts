@@ -58,7 +58,7 @@ const start = async () => {
     await app.listen({ port, host });
 
     console.log("");
-    console.log("🔌 X-Bookmark Extension API Server");
+    console.log("🔌 TweetPins Extension API Server");
     console.log("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     console.log(`📡 Server running at: http://localhost:${port}`);
     console.log(`💚 Health check: http://localhost:${port}/health`);

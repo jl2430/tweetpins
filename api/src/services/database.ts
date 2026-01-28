@@ -1,6 +1,6 @@
 import Datastore from 'nedb-promises';
 import path from 'path';
-import type { Tweet, Bookmark, BookmarkWithTweet, BookmarkDetail, StatsResponse } from '@x-bookmark/shared';
+import type { Tweet, Bookmark, BookmarkWithTweet, BookmarkDetail, StatsResponse } from '@tweetpins/shared';
 
 function parseNumericStringToBigInt(value: unknown): bigint | null {
   if (typeof value !== 'string' || !/^\d+$/.test(value)) {

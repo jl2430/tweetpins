@@ -1,7 +1,7 @@
 {
-  "name": "@x-bookmark/api",
+  "name": "@tweetpins/api",
   "version": "0.1.0",
-  "description": "REST API server for x-bookmark",
+  "description": "REST API server for tweetpins",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
@@ -17,7 +17,7 @@
   "license": "MIT",
   "dependencies": {
     "@fastify/cors": "^8.5.0",
-    "@x-bookmark/shared": "file:../shared",
+    "@tweetpins/shared": "file:../shared",
     "fastify": "^4.25.2",
     "nedb-promises": "^6.2.1"
   },

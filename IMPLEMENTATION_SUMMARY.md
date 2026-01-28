@@ -1,8 +1,8 @@
-# X-Bookmark 前端实现总结
+# TweetPins 前端实现总结
 
 ## 🎉 实施完成！
 
-已成功为 X-Bookmark 项目添加了现代化的 Web 前端界面。所有 MVP 功能已实现并可用。
+已成功为 TweetPins 项目添加了现代化的 Web 前端界面。所有 MVP 功能已实现并可用。
 
 ---
 
@@ -130,7 +130,7 @@
 
 ### 文件结构
 ```
-x-bookmark/
+tweetpins/
 ├── shared/         (3 files)
 │   ├── src/types.ts
 │   ├── package.json
@@ -180,7 +180,7 @@ x-bookmark/
 ### 方式 1: 并发启动（推荐）
 
 ```bash
-cd /Users/bruce/repo/x-bookmark
+cd /Users/bruce/repo/tweetpins
 npm run dev:all
 ```
 
@@ -192,11 +192,11 @@ npm run dev:all
 
 ```bash
 # 终端 1: 启动 API
-cd /Users/bruce/repo/x-bookmark
+cd /Users/bruce/repo/tweetpins
 npm run dev:api
 
 # 终端 2: 启动 Web
-cd /Users/bruce/repo/x-bookmark
+cd /Users/bruce/repo/tweetpins
 npm run dev:web
 ```
 

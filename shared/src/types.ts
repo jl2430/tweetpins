@@ -1,4 +1,4 @@
-// Shared types for x-bookmark project
+// Shared types for tweetpins project
 // Used by both extractor, API, and web frontend
 
 export interface Tweet {

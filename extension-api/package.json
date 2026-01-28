@@ -1,5 +1,5 @@
 {
-  "name": "@x-bookmark/extension-api",
+  "name": "@tweetpins/extension-api",
   "version": "0.1.0",
   "description": "REST API server for browser extension",
   "main": "dist/index.js",

@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "X Bookmark Extractor",
+  "name": "TweetPins Extractor",
   "version": "0.1.0",
   "description": "Extract X (Twitter) bookmarks via in-session GraphQL cursor pagination.",
   "permissions": ["storage", "downloads", "tabs", "scripting"],
@@ -13,7 +13,7 @@
     "service_worker": "dist/background.js"
   },
   "action": {
-    "default_title": "X Bookmarks",
+    "default_title": "TweetPins",
     "default_popup": "popup.html"
   },
   "content_scripts": [

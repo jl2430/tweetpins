@@ -1,4 +1,4 @@
-const EXT_SOURCE = "x-bookmark-extension";
+const EXT_SOURCE = "tweetpins-extension";
 
 type PageToExtensionMessage =
   | {

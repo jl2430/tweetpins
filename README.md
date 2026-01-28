@@ -1,4 +1,4 @@
-# X(Twitter) 书签提取器 + 查看器
+# TweetPins — X(Twitter) 书签提取器 + 查看器
 
 使用 Playwright 连接已登录的 Chrome（CDP），拦截 X 的 Bookmarks GraphQL 响应来提取书签/推文数据，落盘到 NeDB（`data/*.db`），并提供 Fastify API + React Web UI 进行浏览/搜索/排序。
 
@@ -102,7 +102,7 @@ node -e "const Datastore = require('nedb-promises'); const db = Datastore.create
 ## 项目结构
 
 ```
-x-bookmark/
+tweetpins/
 ├── src/                             # Playwright 提取器
 │   ├── index.ts                     # 提取器入口（Layer 1/2）
 │   ├── config/config.ts             # 配置

@@ -1,5 +1,5 @@
-const EXT_SOURCE = "x-bookmark-extension";
-const DB_NAME = "x-bookmark-extension";
+const EXT_SOURCE = "tweetpins-extension";
+const DB_NAME = "tweetpins-extension";
 const DB_VERSION = 1;
 
 // Local API configuration

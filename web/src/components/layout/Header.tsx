@@ -23,7 +23,7 @@ export function Header() {
         <div className="flex items-center gap-6">
           <Link to="/" className="flex items-center gap-2 font-semibold text-lg">
             <Bookmark className="h-5 w-5 text-primary" />
-            <span>X Bookmarks</span>
+            <span>TweetPins</span>
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-sm">

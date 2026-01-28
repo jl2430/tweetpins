@@ -1,4 +1,4 @@
-# 浏览器插件方案：X Bookmarks 全量抓取（Cursor 分页）
+# TweetPins 浏览器插件方案：X Bookmarks 全量抓取（Cursor 分页）
 
 本文档描述一个**不依赖 Playwright/外部浏览器进程**的方案：通过 Chrome/Edge 浏览器扩展在已登录的 X（Twitter）会话内，全量抓取书签时间线，并可选补全父推文（回复链）。核心思路是**复用页面里的 GraphQL 请求模板 + cursor 分页**，实现稳定、可断点续跑的抓取。
 

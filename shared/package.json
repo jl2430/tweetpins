@@ -1,7 +1,7 @@
 {
-  "name": "@x-bookmark/shared",
+  "name": "@tweetpins/shared",
   "version": "0.1.0",
-  "description": "Shared types and utilities for x-bookmark project",
+  "description": "Shared types and utilities for tweetpins project",
   "main": "./dist/types.js",
   "types": "./dist/types.d.ts",
   "scripts": {

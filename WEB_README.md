@@ -1,6 +1,6 @@
-# X-Bookmark Web 前端使用指南
+# TweetPins Web 前端使用指南
 
-现代化的 Twitter 书签查看器，提供美观的界面来浏览、搜索和查看提取的书签。
+TweetPins 是一个现代化的 Twitter 书签查看器，提供美观的界面来浏览、搜索和查看提取的书签。
 
 ## 🚀 快速开始
 
@@ -37,7 +37,7 @@ npm run extract
 ## 📁 项目结构
 
 ```
-x-bookmark/
+tweetpins/
 ├── api/                    # REST API 服务器 (Fastify)
 │   ├── src/
 │   │   ├── index.ts       # 服务器入口

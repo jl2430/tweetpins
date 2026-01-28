@@ -1,5 +1,5 @@
 /**
- * X Bookmark Extractor
+ * TweetPins Extractor
  *
  * Dual-layer architecture for extracting bookmarks:
  * - Layer 1 (BookmarksInterceptor): Extracts bookmarks via GraphQL response interception
@@ -518,7 +518,7 @@ async function main() {
 
   try {
     logger.info('========================================');
-    logger.info('  X Bookmark Extractor (GraphQL Mode)');
+    logger.info('  TweetPins Extractor (GraphQL Mode)');
     logger.info('========================================\n');
     logger.info(`Bookmark limit: ${bookmarkLimit > 0 ? bookmarkLimit : 'unlimited'}`);
 

@@ -10,7 +10,7 @@ export function AppLayout() {
       </main>
       <footer className="border-t py-6 text-center text-sm text-muted-foreground">
         <div className="container">
-          X Bookmark Viewer - Built with React + Fastify
+          TweetPins Viewer - Built with React + Fastify
         </div>
       </footer>
     </div>
