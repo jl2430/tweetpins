@@ -8,9 +8,20 @@
     "build:content": "esbuild src/contentScript.ts --bundle --outfile=dist/contentScript.js --format=iife --target=es2020",
     "build:page": "esbuild src/pageScript.ts --bundle --outfile=dist/pageScript.js --format=iife --target=es2020",
     "build:popup": "esbuild src/popup.ts --bundle --outfile=dist/popup.js --format=iife --target=es2020",
-    "watch": "npm run build -- --watch"
+    "watch": "npm run build -- --watch",
+    "dev": "tsx scripts/dev-server.ts",
+    "test": "playwright test",
+    "test:live": "playwright test --project=live",
+    "setup": "bash scripts/setup-chromium.sh",
+    "test:extension": "tsx scripts/run-test.ts"
   },
   "devDependencies": {
-    "esbuild": "^0.20.0"
+    "@playwright/test": "^1.41.0",
+    "@types/node": "^20.0.0",
+    "@types/ws": "^8.5.0",
+    "chokidar": "^3.6.0",
+    "esbuild": "^0.20.0",
+    "tsx": "^4.7.0",
+    "ws": "^8.16.0"
   }
 }

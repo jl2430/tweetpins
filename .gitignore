@@ -7,6 +7,7 @@ logs/
 extension/dist/
 .playwright-mcp/
 extension-data/
+extension/test-results/
 shared/src/*.d.ts
 shared/src/*.d.ts.map
 shared/src/*.js

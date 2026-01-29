@@ -1,0 +1,103 @@
+{
+  "data": {
+    "bookmark_timeline_v2": {
+      "timeline": {
+        "instructions": [
+          {
+            "type": "TimelineAddEntries",
+            "entries": [
+              {
+                "entryId": "tweet-1234567890",
+                "sortIndex": "1800000000000000001",
+                "content": {
+                  "entryType": "TimelineTimelineItem",
+                  "itemContent": {
+                    "itemType": "TimelineTweet",
+                    "tweet_results": {
+                      "result": {
+                        "__typename": "Tweet",
+                        "rest_id": "1234567890",
+                        "core": {
+                          "user_results": {
+                            "result": {
+                              "legacy": {
+                                "screen_name": "testuser",
+                                "name": "Test User",
+                                "profile_image_url_https": "https://pbs.twimg.com/profile_images/test_normal.jpg",
+                                "verified": false
+                              },
+                              "is_blue_verified": true
+                            }
+                          }
+                        },
+                        "legacy": {
+                          "full_text": "This is a test tweet for the mock fixture.",
+                          "created_at": "Wed Jan 29 12:00:00 +0000 2025",
+                          "favorite_count": 42,
+                          "retweet_count": 10,
+                          "reply_count": 5,
+                          "bookmark_count": 3,
+                          "conversation_id_str": "1234567890"
+                        },
+                        "views": {
+                          "count": "1234"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "entryId": "tweet-1234567891",
+                "sortIndex": "1800000000000000002",
+                "content": {
+                  "entryType": "TimelineTimelineItem",
+                  "itemContent": {
+                    "itemType": "TimelineTweet",
+                    "tweet_results": {
+                      "result": {
+                        "__typename": "Tweet",
+                        "rest_id": "1234567891",
+                        "core": {
+                          "user_results": {
+                            "result": {
+                              "legacy": {
+                                "screen_name": "anotheruser",
+                                "name": "Another User",
+                                "profile_image_url_https": "https://pbs.twimg.com/profile_images/another_normal.jpg",
+                                "verified": false
+                              }
+                            }
+                          }
+                        },
+                        "legacy": {
+                          "full_text": "Reply tweet that references a parent.",
+                          "created_at": "Wed Jan 29 13:00:00 +0000 2025",
+                          "favorite_count": 100,
+                          "retweet_count": 20,
+                          "reply_count": 15,
+                          "in_reply_to_status_id_str": "9999999999",
+                          "in_reply_to_screen_name": "parentuser",
+                          "conversation_id_str": "9999999999"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "entryId": "cursor-bottom-0",
+                "sortIndex": "0",
+                "content": {
+                  "entryType": "TimelineTimelineCursor",
+                  "cursorType": "Bottom",
+                  "value": "cursor-next-page-token"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
