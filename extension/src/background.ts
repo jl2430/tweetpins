@@ -1,155 +1,36 @@
-const EXT_SOURCE = "tweetpins-extension";
-const DB_NAME = "tweetpins-extension";
-const DB_VERSION = 1;
+/**
+ * Background Service Worker for TweetPins Extension
+ * Handles message routing, IndexedDB storage, and Phase 2 worker coordination
+ */
 
-// Local API configuration
-const API_BASE_URL = "http://localhost:3002/api";
-const ENABLE_LOCAL_API = true;
-const DISABLE_INDEXEDDB = true; // Only use local API, skip IndexedDB
+import {
+  EXT_SOURCE,
+  type TweetRecord,
+  type BookmarkRecord,
+  type BookmarksRequestTemplate,
+  type BookmarksPagePayload,
+  type PageEventMessage,
+  type PageStatePayload,
+  type ParentTweetResultPayload,
+  type ProgressMeta,
+  type Phase2WorkerMeta,
+  type MetaKey,
+  type ExtendedMetaKey,
+} from "./types";
+import {
+  DB_NAME,
+  DB_VERSION,
+  ENABLE_LOCAL_API,
+  DISABLE_INDEXEDDB,
+  TAB_LOAD_TIMEOUT_MS,
+  MAX_PHASE2_ITERATIONS,
+  ITERATION_LOG_INTERVAL,
+} from "./constants";
+import { apiService } from "./services/api";
 
-type PageEventMessage =
-  | {
-      source: typeof EXT_SOURCE;
-      type: "PAGE_LOG";
-      payload: { level: "debug" | "info" | "warn" | "error"; message: string };
-    }
-  | {
-      source: typeof EXT_SOURCE;
-      type: "TEMPLATE_CAPTURED";
-      payload: { template: BookmarksRequestTemplate };
-    }
-  | {
-      source: typeof EXT_SOURCE;
-      type: "DETAIL_TEMPLATE_CAPTURED";
-      payload: { template: BookmarksRequestTemplate };
-    }
-  | {
-      source: typeof EXT_SOURCE;
-      type: "BOOKMARKS_PAGE";
-      payload: BookmarksPagePayload;
-    }
-  | {
-      source: typeof EXT_SOURCE;
-      type: "PARENT_TWEET_RESULT";
-      payload: ParentTweetResultPayload;
-    }
-  | { source: typeof EXT_SOURCE; type: "STATE"; payload: PageStatePayload };
-
-interface ParentTweetResultPayload {
-  parentId: string;
-  tweet: TweetRecord | null;
-  error?: string;
-}
-
-interface BookmarksRequestTemplate {
-  method: "GET" | "POST";
-  url: string;
-  headers: Record<string, string>;
-  body?: string;
-}
-
-interface TweetRecord {
-  id: string;
-  url: string;
-  author: {
-    username: string;
-    displayName: string;
-    avatarUrl?: string;
-    verified: boolean;
-  };
-  content: {
-    text: string;
-    html?: string;
-  };
-  metadata: {
-    createdAt: string;
-    likeCount: number;
-    retweetCount: number;
-    replyCount: number;
-    viewCount?: number;
-    bookmarkCount?: number;
-  };
-  media: Array<{
-    type: "photo" | "video" | "gif";
-    url: string;
-    thumbnail?: string;
-  }>;
-  relationships: {
-    isReply: boolean;
-    replyToId?: string;
-    replyToUsername?: string;
-    quotedTweetId?: string;
-    conversationId?: string;
-  };
-  extractedAt: string;
-  hash: string;
-}
-
-interface BookmarkRecord {
-  id: string;
-  tweetId: string;
-  bookmarkedAt: string;
-  sortIndex?: string;
-  relatedTweetIds: string[];
-  isFullyExtracted: boolean;
-  extractionStatus: {
-    mainTweet: boolean;
-    quotedTweets: boolean;
-    conversationThread: boolean;
-  };
-  lastUpdated: string;
-  errors?: string[];
-}
-
-interface BookmarksPagePayload {
-  cursor: string | null;
-  terminated: boolean;
-  tweets: TweetRecord[];
-  quotedTweets?: TweetRecord[];
-  sortIndexByTweetId: Record<string, string>;
-  stats: {
-    newTweetIds: number;
-    newQuotedTweetIds?: number;
-    totalSeenTweetIds: number;
-    requestCount: number;
-  };
-}
-
-interface PageStatePayload {
-  state:
-    | "idle"
-    | "waiting_for_template"
-    | "running"
-    | "phase2_waiting"
-    | "phase2_running"
-    | "stopped"
-    | "done"
-    | "error";
-  message?: string;
-  cursor?: string | null;
-}
-
-type MetaKey = "progress" | "bookmarksTemplate" | "tweetDetailTemplate";
-
-type ProgressMeta = {
-  running: boolean;
-  state: PageStatePayload["state"];
-  message?: string;
-  lastCursor: string | null;
-  pages: number;
-  updatedAt: string | null;
-};
-
-type Phase2WorkerMeta = {
-  running: boolean;
-  tabId: number | null;
-  currentParentId: string | null;
-  fetched: number;
-  failed: number;
-  updatedAt: string | null;
-};
-
-type ExtendedMetaKey = MetaKey | "phase2Worker";
+// ============================================================================
+// IndexedDB Setup
+// ============================================================================
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -212,6 +93,10 @@ async function countStore(storeName: "tweets" | "bookmarks"): Promise<number> {
   });
 }
 
+// ============================================================================
+// Utilities
+// ============================================================================
+
 function isBookmarksTabUrl(url: string | undefined): boolean {
   if (!url) return false;
   return (
@@ -240,11 +125,10 @@ function snowflakeToDate(snowflake: string): Date | null {
 function buildBookmarkFromTweet(
   tweet: TweetRecord,
   sortIndex?: string,
-  extractedQuotedTweetIds?: Set<string>,
+  extractedQuotedTweetIds?: Set<string>
 ): BookmarkRecord {
-  // Calculate bookmarkedAt from sortIndex (Snowflake ID) if available
   const bookmarkedAt = sortIndex
-    ? (snowflakeToDate(sortIndex)?.toISOString() || new Date().toISOString())
+    ? snowflakeToDate(sortIndex)?.toISOString() || new Date().toISOString()
     : new Date().toISOString();
   const nowIso = new Date().toISOString();
   const relatedTweetIds: string[] = [];
@@ -257,7 +141,6 @@ function buildBookmarkFromTweet(
   }
 
   const conversationThreadComplete = !tweet.relationships.isReply;
-  // Check if quoted tweet was successfully extracted
   const hasQuotedTweet = Boolean(tweet.relationships.quotedTweetId);
   const quotedTweetExtracted = hasQuotedTweet
     ? extractedQuotedTweetIds?.has(tweet.relationships.quotedTweetId!) ?? false
@@ -279,12 +162,9 @@ function buildBookmarkFromTweet(
   };
 }
 
-async function upsertBookmarksPage(
-  payload: BookmarksPagePayload,
-): Promise<void> {
+async function upsertBookmarksPage(payload: BookmarksPagePayload): Promise<void> {
   const db = await openDb();
 
-  // Build set of extracted quoted tweet IDs
   const extractedQuotedTweetIds = new Set<string>();
   for (const qt of payload.quotedTweets || []) {
     extractedQuotedTweetIds.add(qt.id);
@@ -299,16 +179,14 @@ async function upsertBookmarksPage(
     const tweetsStore = tx.objectStore("tweets");
     const bookmarksStore = tx.objectStore("bookmarks");
 
-    // Store main tweets and bookmarks
     for (const tweet of payload.tweets) {
       tweetsStore.put(tweet);
       const sortIndex = payload.sortIndexByTweetId[tweet.id];
       bookmarksStore.put(
-        buildBookmarkFromTweet(tweet, sortIndex, extractedQuotedTweetIds),
+        buildBookmarkFromTweet(tweet, sortIndex, extractedQuotedTweetIds)
       );
     }
 
-    // Store quoted tweets (not as bookmarks, just as tweets)
     for (const quotedTweet of payload.quotedTweets || []) {
       tweetsStore.put(quotedTweet);
     }
@@ -329,7 +207,7 @@ async function clearAllData(): Promise<void> {
 }
 
 async function iterateStoreNdjson(
-  storeName: "tweets" | "bookmarks",
+  storeName: "tweets" | "bookmarks"
 ): Promise<string> {
   const db = await openDb();
   return await new Promise((resolve, reject) => {
@@ -361,6 +239,10 @@ async function downloadText(filename: string, text: string): Promise<void> {
   }
 }
 
+// ============================================================================
+// Tab Management
+// ============================================================================
+
 async function findOrCreateBookmarksTabId(): Promise<number> {
   const tabs = await chrome.tabs.query({
     url: ["https://x.com/i/bookmarks*", "https://twitter.com/i/bookmarks*"],
@@ -376,13 +258,13 @@ async function findOrCreateBookmarksTabId(): Promise<number> {
   if (typeof created.id !== "number") {
     throw new Error("Failed to create bookmarks tab");
   }
-  await waitForTabComplete(created.id, 30000);
+  await waitForTabComplete(created.id, TAB_LOAD_TIMEOUT_MS);
   return created.id;
 }
 
 async function waitForTabComplete(
   tabId: number,
-  timeoutMs: number,
+  timeoutMs: number
 ): Promise<void> {
   const existing = await chrome.tabs.get(tabId);
   if (existing?.status === "complete") return;
@@ -416,57 +298,32 @@ async function sendCommandToBookmarksTab(payload: any): Promise<void> {
   }
 }
 
-// Track pending API requests
-let pendingApiRequests = 0;
-
-async function sendToLocalApi(endpoint: string, data: unknown): Promise<void> {
-  if (!ENABLE_LOCAL_API) return;
-
-  pendingApiRequests++;
-  try {
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      console.warn(`[API] POST ${endpoint} failed: ${response.status}`);
-    } else {
-      const result = await response.json();
-      console.log(`[API] POST ${endpoint} success:`, result);
-    }
-  } catch (err) {
-    console.warn(`[API] POST ${endpoint} error:`, err);
-    // Continue - IndexedDB is primary storage, API is secondary
-  } finally {
-    pendingApiRequests--;
-  }
-}
-
-async function waitForPendingApiRequests(timeoutMs: number = 10000): Promise<void> {
-  const start = Date.now();
-  while (pendingApiRequests > 0 && Date.now() - start < timeoutMs) {
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  if (pendingApiRequests > 0) {
-    console.warn(`[background] Timeout waiting for ${pendingApiRequests} pending API requests`);
-  }
-}
+// ============================================================================
+// Phase 2 Worker
+// ============================================================================
 
 function buildParentFetchUrl(parentId: string): string {
   return `https://x.com/i/web/status/${parentId}?x_bookmark_parent_fetch=1`;
 }
 
-async function updatePhase2Worker(update: Partial<Phase2WorkerMeta>): Promise<Phase2WorkerMeta> {
-  const current = (await getMeta<Phase2WorkerMeta>("phase2Worker")) || {
+function getDefaultPhase2WorkerMeta(): Phase2WorkerMeta {
+  return {
     running: false,
     tabId: null,
     currentParentId: null,
     fetched: 0,
     failed: 0,
+    iterations: 0,
     updatedAt: null,
   };
+}
+
+async function updatePhase2Worker(
+  update: Partial<Phase2WorkerMeta>
+): Promise<Phase2WorkerMeta> {
+  const current =
+    (await getMeta<Phase2WorkerMeta>("phase2Worker")) ||
+    getDefaultPhase2WorkerMeta();
 
   const updated: Phase2WorkerMeta = {
     ...current,
@@ -524,26 +381,33 @@ async function phase2WorkerTick(): Promise<void> {
     return;
   }
 
-  let queueRes: Response;
-  try {
-    queueRes = await fetch(`${API_BASE_URL}/ingest/parent-queue?limit=1`);
-  } catch (err) {
-    console.error("[background] Phase 2: failed to query parent queue:", err);
+  // Iteration limit check
+  if (worker.iterations >= MAX_PHASE2_ITERATIONS) {
+    console.warn(
+      `[background] Phase 2: exceeded ${MAX_PHASE2_ITERATIONS} iterations`
+    );
+    await stopPhase2Worker(
+      `Phase 2 error: safety limit exceeded (${MAX_PHASE2_ITERATIONS} iterations)`
+    );
+    return;
+  }
+
+  // Log progress periodically
+  if (worker.iterations > 0 && worker.iterations % ITERATION_LOG_INTERVAL === 0) {
+    console.log(
+      `[background] Phase 2: iteration ${worker.iterations}, fetched ${worker.fetched}, failed ${worker.failed}`
+    );
+  }
+
+  const queueResult = await apiService.getParentQueue(1);
+  if (!queueResult.ok) {
+    console.error("[background] Phase 2: failed to query parent queue");
     await stopPhase2Worker("Phase 2 error: failed to query parent queue");
     return;
   }
 
-  let queueJson: any;
-  try {
-    queueJson = await queueRes.json();
-  } catch {
-    console.error("[background] Phase 2: invalid parent queue JSON");
-    await stopPhase2Worker("Phase 2 error: invalid parent queue response");
-    return;
-  }
-
-  const next = Array.isArray(queueJson?.pending) ? queueJson.pending[0] : null;
-  const parentId = safeString(next?.parentId);
+  const next = queueResult.pending[0] || null;
+  const parentId = next?.parentId || "";
 
   if (!parentId) {
     console.log("[background] Phase 2 complete (no pending parents)");
@@ -579,7 +443,10 @@ async function phase2WorkerTick(): Promise<void> {
       await chrome.tabs.update(tabId, { url });
     }
   } catch (err) {
-    console.error("[background] Phase 2: failed to open/update tweet tab:", err);
+    console.error(
+      "[background] Phase 2: failed to open/update tweet tab:",
+      err
+    );
     await stopPhase2Worker("Phase 2 error: failed to open tweet tab");
     return;
   }
@@ -587,6 +454,7 @@ async function phase2WorkerTick(): Promise<void> {
   await updatePhase2Worker({
     tabId,
     currentParentId: parentId,
+    iterations: worker.iterations + 1,
   });
 
   const progress = (await getMeta<ProgressMeta>("progress")) || {
@@ -617,6 +485,7 @@ async function startPhase2Worker(): Promise<void> {
     currentParentId: null,
     fetched: 0,
     failed: 0,
+    iterations: 0,
   });
 
   await phase2WorkerTick();
@@ -626,34 +495,28 @@ async function checkAndStartPhase2(): Promise<void> {
   console.log("[background] Checking for pending parent tweets...");
 
   // Wait for all pending API requests to finish
-  await waitForPendingApiRequests();
+  await apiService.waitForPending();
 
   // Give API a moment to process
   await new Promise((r) => setTimeout(r, 1000));
 
   // Check parent queue
   try {
-    const res = await fetch(`${API_BASE_URL}/ingest/parent-queue?limit=1`);
-    const result = await res.json();
+    const result = await apiService.getParentQueue(1);
 
-    // If we have failures (e.g. earlier 403s), rebuild/requeue from bookmarks so they can be retried.
-    if (result?.stats?.failed > 0) {
+    // If we have failures (e.g. earlier 403s), rebuild/requeue from bookmarks
+    if (result.stats.failed > 0) {
       console.log(
-        `[background] Phase 2: ${result.stats.failed} failed parents detected; rebuilding queue for retry...`,
+        `[background] Phase 2: ${result.stats.failed} failed parents detected; rebuilding queue...`
       );
-      try {
-        await fetch(`${API_BASE_URL}/ingest/build-parent-queue`, { method: "POST" });
-      } catch (err) {
-        console.warn("[background] Phase 2: failed to rebuild queue:", err);
-      }
+      await apiService.buildParentQueue();
     }
 
-    const res2 = await fetch(`${API_BASE_URL}/ingest/parent-queue?limit=1`);
-    const result2 = await res2.json();
+    const result2 = await apiService.getParentQueue(1);
 
     if (result2.pending && result2.pending.length > 0) {
       console.log(
-        `[background] Found ${result2.stats.pending} pending parents, starting Phase 2 (navigation capture)...`,
+        `[background] Found ${result2.stats.pending} pending parents, starting Phase 2...`
       );
 
       await setMeta<ProgressMeta>("progress", {
@@ -690,14 +553,21 @@ async function checkAndStartPhase2(): Promise<void> {
   }
 }
 
-async function handlePageEvent(event: PageEventMessage, senderUrl?: string): Promise<void> {
+// ============================================================================
+// Event Handlers
+// ============================================================================
+
+async function handlePageEvent(
+  event: PageEventMessage,
+  senderUrl?: string
+): Promise<void> {
   const fromBookmarksTab = isBookmarksTabUrl(senderUrl);
 
   if (event.type === "TEMPLATE_CAPTURED") {
     if (!fromBookmarksTab) return;
     await setMeta<BookmarksRequestTemplate>(
       "bookmarksTemplate",
-      event.payload.template,
+      event.payload.template
     );
     return;
   }
@@ -706,7 +576,7 @@ async function handlePageEvent(event: PageEventMessage, senderUrl?: string): Pro
     if (!fromBookmarksTab) return;
     await setMeta<BookmarksRequestTemplate>(
       "tweetDetailTemplate",
-      event.payload.template,
+      event.payload.template
     );
     console.log("[background] TweetDetail template captured");
     return;
@@ -714,9 +584,9 @@ async function handlePageEvent(event: PageEventMessage, senderUrl?: string): Pro
 
   if (event.type === "PARENT_TWEET_RESULT") {
     // Forward to local API for processing
-    await sendToLocalApi("/ingest/parent-result", event.payload);
+    await apiService.submitParentResult(event.payload);
     console.log(
-      `[background] Parent result: ${event.payload.parentId} - ${event.payload.tweet ? "success" : event.payload.error}`,
+      `[background] Parent result: ${event.payload.parentId} - ${event.payload.tweet ? "success" : event.payload.error}`
     );
 
     const worker = (await getMeta<Phase2WorkerMeta>("phase2Worker")) || null;
@@ -754,7 +624,7 @@ async function handlePageEvent(event: PageEventMessage, senderUrl?: string): Pro
     await setMeta<ProgressMeta>("progress", updated);
 
     // Send to local API
-    await sendToLocalApi("/ingest/page", event.payload);
+    await apiService.ingestPage(event.payload);
     return;
   }
 
@@ -789,7 +659,7 @@ async function handlePageEvent(event: PageEventMessage, senderUrl?: string): Pro
     await setMeta<ProgressMeta>("progress", updated);
 
     // Send state to local API
-    await sendToLocalApi("/ingest/state", {
+    await apiService.ingestState({
       state: event.payload.state,
       message: event.payload.message,
       cursor: event.payload.cursor,
@@ -798,8 +668,9 @@ async function handlePageEvent(event: PageEventMessage, senderUrl?: string): Pro
 
     // If Phase 1 just completed, check for pending parents and auto-start Phase 2
     if (isPhase1Complete) {
-      console.log("[background] Phase 1 complete, will check for pending parents...");
-      // Use setTimeout to let the current message processing finish
+      console.log(
+        "[background] Phase 1 complete, will check for pending parents..."
+      );
       setTimeout(() => {
         void checkAndStartPhase2();
       }, 500);
@@ -807,6 +678,10 @@ async function handlePageEvent(event: PageEventMessage, senderUrl?: string): Pro
     return;
   }
 }
+
+// ============================================================================
+// Message Listener
+// ============================================================================
 
 chrome.runtime.onMessage.addListener(
   (message: any, _sender: any, sendResponse: any) => {
@@ -832,7 +707,7 @@ chrome.runtime.onMessage.addListener(
         if (message?.type === "PAGE_EVENT") {
           await handlePageEvent(
             message.payload as PageEventMessage,
-            _sender?.tab?.url,
+            _sender?.tab?.url
           );
           sendResponse({ ok: true });
           return;
@@ -875,14 +750,14 @@ chrome.runtime.onMessage.addListener(
           const progress = await getMeta<ProgressMeta>("progress");
 
           // Fetch known bookmark IDs for incremental early stop
-          // Matches main program: src/index.ts:492
           let knownBookmarkIds: string[] = [];
           try {
-            const res = await fetch(`${API_BASE_URL}/ingest/known-bookmarks`);
-            const result = await res.json();
+            const result = await apiService.getKnownBookmarks();
             if (result.ok && result.ids) {
               knownBookmarkIds = result.ids;
-              console.log(`[background] Incremental mode: ${knownBookmarkIds.length} known bookmarks`);
+              console.log(
+                `[background] Incremental mode: ${knownBookmarkIds.length} known bookmarks`
+              );
             }
           } catch (err) {
             console.warn("[background] Failed to fetch known bookmarks:", err);
@@ -891,15 +766,15 @@ chrome.runtime.onMessage.addListener(
           const resume = {
             cursor: progress?.lastCursor ?? null,
             template,
-            knownBookmarkIds, // Pass to pageScript for early stop
+            knownBookmarkIds,
           };
 
           await setMeta<ProgressMeta>("progress", {
             running: true,
             state: template ? "running" : "waiting_for_template",
             message: template
-              ? "Running…"
-              : "Waiting for initial Bookmarks request…",
+              ? "Running..."
+              : "Waiting for initial Bookmarks request...",
             lastCursor: resume.cursor ?? null,
             pages: progress?.pages ?? 0,
             updatedAt: new Date().toISOString(),
@@ -946,13 +821,8 @@ chrome.runtime.onMessage.addListener(
             updatedAt: new Date().toISOString(),
           });
 
-          // If previous attempts marked entries as failed (e.g. 403s), rebuild/requeue from bookmarks.
-          try {
-            await fetch(`${API_BASE_URL}/ingest/build-parent-queue`, { method: "POST" });
-          } catch (err) {
-            console.warn("[background] Phase 2: failed to rebuild queue:", err);
-          }
-
+          // Rebuild queue in case of previous failures
+          await apiService.buildParentQueue();
           await startPhase2Worker();
 
           sendResponse({ ok: true });
@@ -961,15 +831,13 @@ chrome.runtime.onMessage.addListener(
 
         if (message?.type === "UI_BUILD_PARENT_QUEUE") {
           try {
-            const res = await fetch(`${API_BASE_URL}/ingest/build-parent-queue`, {
-              method: "POST",
-            });
-            const result = await res.json();
-            sendResponse({ ok: true, ...result });
+            const result = await apiService.buildParentQueue();
+            sendResponse({ ok: result.ok, added: result.added });
           } catch (err) {
             sendResponse({
               ok: false,
-              error: err instanceof Error ? err.message : "Failed to build queue",
+              error:
+                err instanceof Error ? err.message : "Failed to build queue",
             });
           }
           return;
@@ -977,8 +845,7 @@ chrome.runtime.onMessage.addListener(
 
         if (message?.type === "UI_GET_PARENT_QUEUE_STATS") {
           try {
-            const res = await fetch(`${API_BASE_URL}/ingest/parent-queue?limit=0`);
-            const result = await res.json();
+            const result = await apiService.getParentQueue(0);
             sendResponse({ ok: true, stats: result.stats });
           } catch (err) {
             sendResponse({
@@ -993,8 +860,7 @@ chrome.runtime.onMessage.addListener(
         if (message?.type === "GET_PENDING_PARENTS") {
           try {
             const limit = message.limit || 10;
-            const res = await fetch(`${API_BASE_URL}/ingest/parent-queue?limit=${limit}`);
-            const result = await res.json();
+            const result = await apiService.getParentQueue(limit);
             sendResponse({ ok: true, pending: result.pending || [] });
           } catch (err) {
             console.error("[background] Error fetching pending parents:", err);
@@ -1026,5 +892,5 @@ chrome.runtime.onMessage.addListener(
     })();
 
     return true;
-  },
+  }
 );

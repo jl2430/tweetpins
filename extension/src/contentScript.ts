@@ -1,4 +1,24 @@
-const EXT_SOURCE = "tweetpins-extension";
+/**
+ * Content Script for TweetPins Extension
+ * Bridges communication between page script and background service worker
+ */
+
+import {
+  EXT_SOURCE,
+  type PageEventMessage,
+  type ExtensionToPageMessage,
+  type BookmarksRequestTemplate,
+  type BookmarksPagePayload,
+  type ParentTweetResultPayload,
+  type PageStatePayload,
+  type StartOptions,
+  type ResumePayload,
+  type Phase2ResumePayload,
+} from "./types";
+
+// ============================================================================
+// Type Guards
+// ============================================================================
 
 type PageToExtensionMessage =
   | {
@@ -34,126 +54,6 @@ type PageToExtensionMessage =
     }
   | { source: typeof EXT_SOURCE; type: "STATE"; payload: PageStatePayload };
 
-type ExtensionToPageMessage =
-  | {
-      source: typeof EXT_SOURCE;
-      type: "COMMAND";
-      payload: {
-        command: "START";
-        options?: StartOptions;
-        resume?: ResumePayload;
-      };
-    }
-  | {
-      source: typeof EXT_SOURCE;
-      type: "COMMAND";
-      payload: {
-        command: "START_PHASE2";
-        options?: StartOptions;
-        resume?: Phase2ResumePayload;
-      };
-    }
-  | {
-      source: typeof EXT_SOURCE;
-      type: "COMMAND";
-      payload: { command: "STOP" };
-    };
-
-interface StartOptions {
-  delayMinMs?: number;
-  delayMaxMs?: number;
-  stagnantLimit?: number;
-  maxTweets?: number; // 0 = unlimited
-}
-
-interface ResumePayload {
-  cursor?: string | null;
-  template?: BookmarksRequestTemplate | null;
-  knownBookmarkIds?: string[]; // For incremental early stop
-}
-
-interface Phase2ResumePayload {
-  template?: BookmarksRequestTemplate | null;
-}
-
-interface BookmarksRequestTemplate {
-  method: "GET" | "POST";
-  url: string;
-  headers: Record<string, string>;
-  body?: string;
-}
-
-interface TweetRecord {
-  id: string;
-  url: string;
-  author: {
-    username: string;
-    displayName: string;
-    avatarUrl?: string;
-    verified: boolean;
-  };
-  content: {
-    text: string;
-    html?: string;
-  };
-  metadata: {
-    createdAt: string;
-    likeCount: number;
-    retweetCount: number;
-    replyCount: number;
-    viewCount?: number;
-    bookmarkCount?: number;
-  };
-  media: Array<{
-    type: "photo" | "video" | "gif";
-    url: string;
-    thumbnail?: string;
-  }>;
-  relationships: {
-    isReply: boolean;
-    replyToId?: string;
-    replyToUsername?: string;
-    quotedTweetId?: string;
-    conversationId?: string;
-  };
-  extractedAt: string;
-  hash: string;
-}
-
-interface ParentTweetResultPayload {
-  parentId: string;
-  tweet: TweetRecord | null;
-  error?: string;
-}
-
-interface BookmarksPagePayload {
-  cursor: string | null;
-  terminated: boolean;
-  tweets: TweetRecord[];
-  quotedTweets?: TweetRecord[];
-  sortIndexByTweetId: Record<string, string>;
-  stats: {
-    newTweetIds: number;
-    newQuotedTweetIds?: number;
-    totalSeenTweetIds: number;
-    requestCount: number;
-  };
-}
-
-interface PageStatePayload {
-  state:
-    | "idle"
-    | "waiting_for_template"
-    | "running"
-    | "phase2_waiting"
-    | "phase2_running"
-    | "stopped"
-    | "done"
-    | "error";
-  message?: string;
-  cursor?: string | null;
-}
-
 function postToPage(message: ExtensionToPageMessage): void {
   window.postMessage(message, "*");
 }
@@ -163,6 +63,10 @@ function isPageMessage(data: unknown): data is PageToExtensionMessage {
   const source = (data as { source?: unknown }).source;
   return source === EXT_SOURCE;
 }
+
+// ============================================================================
+// Message Handling
+// ============================================================================
 
 window.addEventListener("message", async (event: MessageEvent) => {
   if (event.source !== window) return;
@@ -177,19 +81,25 @@ window.addEventListener("message", async (event: MessageEvent) => {
         limit: limit || 10,
       });
       // Send response back to pageScript
-      window.postMessage({
-        source: EXT_SOURCE,
-        type: "PARENT_QUEUE_RESPONSE",
-        requestId,
-        pending: response?.pending || [],
-      }, "*");
+      window.postMessage(
+        {
+          source: EXT_SOURCE,
+          type: "PARENT_QUEUE_RESPONSE",
+          requestId,
+          pending: response?.pending || [],
+        },
+        "*"
+      );
     } catch (err) {
-      window.postMessage({
-        source: EXT_SOURCE,
-        type: "PARENT_QUEUE_RESPONSE",
-        requestId,
-        pending: [],
-      }, "*");
+      window.postMessage(
+        {
+          source: EXT_SOURCE,
+          type: "PARENT_QUEUE_RESPONSE",
+          requestId,
+          pending: [],
+        },
+        "*"
+      );
     }
     return;
   }
@@ -209,6 +119,10 @@ chrome.runtime.onMessage.addListener((message: any) => {
   });
 });
 
+// ============================================================================
+// Page Script Injection
+// ============================================================================
+
 // Inject page script synchronously using blocking script element
 // This ensures fetch hook is in place before any network requests
 const scriptUrl = chrome.runtime.getURL("dist/pageScript.js");
@@ -217,7 +131,7 @@ script.src = scriptUrl;
 script.async = false; // Ensure synchronous loading
 document.documentElement.insertBefore(
   script,
-  document.documentElement.firstChild,
+  document.documentElement.firstChild
 );
 
 chrome.runtime.sendMessage({

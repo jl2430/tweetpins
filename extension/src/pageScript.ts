@@ -10,6 +10,10 @@ import {
   type RequestCategory,
 } from "./request_interceptor";
 
+// NOTE: This file runs in the page context (MAIN world), so it cannot import
+// from ./types or ./constants directly as those use ES modules. We define
+// the necessary types and constants inline.
+
 const EXT_SOURCE = "tweetpins-extension";
 const PAGE_SCRIPT_FLAG = "__xBookmarkExtensionPageScriptInjectedV2";
 const alreadyInjected = Boolean((window as any)[PAGE_SCRIPT_FLAG]);
@@ -17,10 +21,29 @@ if (!alreadyInjected) {
   (window as any)[PAGE_SCRIPT_FLAG] = true;
 }
 
+// ============================================================================
+// Constants (duplicated from constants.ts for MAIN world isolation)
+// ============================================================================
+
+const DEFAULT_DELAY_MIN_MS = 2000;
+const DEFAULT_DELAY_MAX_MS = 5000;
+const DEFAULT_STAGNANT_LIMIT = 4;
+const DEFAULT_MAX_TWEETS = 100;
+
+const MAX_ITERATIONS = 10000;
+const MAX_PHASE2_ITERATIONS = 5000;
+const MAX_SEEN_TWEETS = 100000;
+
+const XHR_TIMEOUT_MS = 30000;
+const EARLY_STOP_THRESHOLD = 20;
+const ITERATION_LOG_INTERVAL = 100;
+
 const PARENT_FETCH_QUERY_PARAM = "x_bookmark_parent_fetch";
+const FALLBACK_TWEET_DETAIL_QUERY_ID = "97JF30KziU00483E_8elBA";
+const PARENT_FETCH_TIMEOUT_MS = 30000;
 
 // ============================================================================
-// Types
+// Types (duplicated from types/index.ts for MAIN world isolation)
 // ============================================================================
 
 type PageState =
@@ -445,9 +468,6 @@ function buildNextRequest(
   };
 }
 
-// Known TweetDetail query ID (may need updating if X changes their API)
-const FALLBACK_TWEET_DETAIL_QUERY_ID = "97JF30KziU00483E_8elBA";
-
 function deriveTweetDetailTemplate(
   bookmarksTemplate: BookmarksRequestTemplate
 ): BookmarksRequestTemplate | null {
@@ -568,7 +588,7 @@ function xhrRequest(url: string, method: string, headers: Record<string, string>
     const xhr = new XMLHttpRequest();
     xhr.open(method, url, true);
     xhr.withCredentials = true;
-    xhr.timeout = 30000;
+    xhr.timeout = XHR_TIMEOUT_MS;
 
     for (const [key, value] of Object.entries(headers)) {
       try {
@@ -609,10 +629,10 @@ let stopRequested = false;
 let resumeCursor: string | null = null;
 
 let options: Required<StartOptions> = {
-  delayMinMs: 2000,
-  delayMaxMs: 5000,
-  stagnantLimit: 4,
-  maxTweets: 100,
+  delayMinMs: DEFAULT_DELAY_MIN_MS,
+  delayMaxMs: DEFAULT_DELAY_MAX_MS,
+  stagnantLimit: DEFAULT_STAGNANT_LIMIT,
+  maxTweets: DEFAULT_MAX_TWEETS,
 };
 
 const seenTweetIds = new Set<string>();
@@ -620,7 +640,6 @@ const attemptedCursors = new Set<string>();
 let requestCount = 0;
 
 // Incremental early stop
-const EARLY_STOP_THRESHOLD = 20;
 let consecutiveKnownCount = 0;
 let knownBookmarkIds: Set<string> = new Set();
 
@@ -674,10 +693,34 @@ async function runBookmarksLoop(): Promise<void> {
   let hasRequestedInitial = false;
   let finalState: PageState = "stopped";
   let finalMessage = "Stopped";
+  let iterations = 0;
 
   postState(bookmarksTemplate ? "running" : "waiting_for_template", undefined, cursor);
 
   while (!stopRequested) {
+    iterations++;
+
+    // Safety limit check
+    if (iterations > MAX_ITERATIONS) {
+      finalState = "error";
+      finalMessage = `Safety limit: exceeded ${MAX_ITERATIONS} iterations`;
+      console.error(`[tweetpins] ${finalMessage}`);
+      break;
+    }
+
+    // Periodic progress logging
+    if (iterations % ITERATION_LOG_INTERVAL === 0) {
+      console.log(`[tweetpins] Phase 1: iteration ${iterations}, ${seenTweetIds.size} tweets`);
+    }
+
+    // Memory safety for seen tweets
+    if (seenTweetIds.size > MAX_SEEN_TWEETS) {
+      finalState = "error";
+      finalMessage = `Memory limit: exceeded ${MAX_SEEN_TWEETS} seen tweets`;
+      console.error(`[tweetpins] ${finalMessage}`);
+      break;
+    }
+
     if (!bookmarksTemplate) {
       postState("waiting_for_template", "Waiting for initial Bookmarks request...", cursor);
       await sleep(500);
@@ -849,6 +892,7 @@ async function runParentTweetsLoop(): Promise<void> {
   let finalMessage = "Phase 2 complete";
   let fetchedCount = 0;
   let failedCount = 0;
+  let iterations = 0;
 
   let activeTemplate = tweetDetailTemplate;
   if (!activeTemplate && bookmarksTemplate) {
@@ -877,6 +921,21 @@ async function runParentTweetsLoop(): Promise<void> {
   postState("phase2_running", "Fetching parent tweets...", null);
 
   while (!stopRequested) {
+    iterations++;
+
+    // Safety limit check
+    if (iterations > MAX_PHASE2_ITERATIONS) {
+      finalState = "error";
+      finalMessage = `Safety limit: exceeded ${MAX_PHASE2_ITERATIONS} iterations`;
+      console.error(`[tweetpins] Phase 2: ${finalMessage}`);
+      break;
+    }
+
+    // Periodic progress logging
+    if (iterations % ITERATION_LOG_INTERVAL === 0) {
+      console.log(`[tweetpins] Phase 2: iteration ${iterations}, fetched ${fetchedCount}, failed ${failedCount}`);
+    }
+
     const pending = await fetchPendingParentsViaBackground(5);
     if (pending.length === 0) {
       finalState = "done";
@@ -1077,7 +1136,7 @@ if (!alreadyInjected) {
   if (parentFetchTargetId) {
     parentFetchTimeoutId = window.setTimeout(() => {
       completeParentFetch(null, "Timed out waiting for TweetDetail response");
-    }, 30000);
+    }, PARENT_FETCH_TIMEOUT_MS);
   }
 
   console.log("[tweetpins] Page script initialized with RequestInterceptor");

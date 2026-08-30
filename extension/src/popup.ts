@@ -1,29 +1,30 @@
-const statusEl = document.getElementById('status');
-const phase2StatusEl = document.getElementById('phase2Status');
-const startBtn = document.getElementById('startBtn') as HTMLButtonElement | null;
-const stopBtn = document.getElementById('stopBtn') as HTMLButtonElement | null;
-const exportTweetsBtn = document.getElementById('exportTweetsBtn') as HTMLButtonElement | null;
-const exportBookmarksBtn = document.getElementById('exportBookmarksBtn') as HTMLButtonElement | null;
-const clearBtn = document.getElementById('clearBtn') as HTMLButtonElement | null;
+/**
+ * Popup UI for TweetPins Extension
+ * Handles user interactions and displays extraction status
+ */
 
-const delayMinMsInput = document.getElementById('delayMinMs') as HTMLInputElement | null;
-const delayMaxMsInput = document.getElementById('delayMaxMs') as HTMLInputElement | null;
-const stagnantLimitInput = document.getElementById('stagnantLimit') as HTMLInputElement | null;
+import { loadSettings, saveSettings, type ExtensionSettings } from "./utils/storage";
+import type { ExtensionStatus, ParentQueueStats } from "./types";
 
-type ExtensionStatus = {
-  ok: boolean;
-  status?: {
-    running: boolean;
-    state: string;
-    message?: string;
-    lastCursor: string | null;
-    pages: number;
-    tweets: number;
-    bookmarks: number;
-    updatedAt: string | null;
-  };
-  error?: string;
-};
+// ============================================================================
+// DOM Elements
+// ============================================================================
+
+const statusEl = document.getElementById("status");
+const phase2StatusEl = document.getElementById("phase2Status");
+const startBtn = document.getElementById("startBtn") as HTMLButtonElement | null;
+const stopBtn = document.getElementById("stopBtn") as HTMLButtonElement | null;
+const exportTweetsBtn = document.getElementById("exportTweetsBtn") as HTMLButtonElement | null;
+const exportBookmarksBtn = document.getElementById("exportBookmarksBtn") as HTMLButtonElement | null;
+const clearBtn = document.getElementById("clearBtn") as HTMLButtonElement | null;
+
+const delayMinMsInput = document.getElementById("delayMinMs") as HTMLInputElement | null;
+const delayMaxMsInput = document.getElementById("delayMaxMs") as HTMLInputElement | null;
+const stagnantLimitInput = document.getElementById("stagnantLimit") as HTMLInputElement | null;
+
+// ============================================================================
+// Utilities
+// ============================================================================
 
 function clampNumber(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -33,33 +34,94 @@ async function sendMessage<T>(message: any): Promise<T> {
   return await chrome.runtime.sendMessage(message);
 }
 
-interface ParentQueueStats {
-  pending: number;
-  fetched: number;
-  failed: number;
+// Debounce helper
+function debounce<T extends (...args: any[]) => void>(fn: T, delay: number): T {
+  let timeoutId: number | undefined;
+  return ((...args: any[]) => {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
+    timeoutId = window.setTimeout(() => {
+      fn(...args);
+      timeoutId = undefined;
+    }, delay);
+  }) as T;
 }
+
+// ============================================================================
+// Settings Persistence
+// ============================================================================
+
+async function loadAndApplySettings(): Promise<void> {
+  const settings = await loadSettings();
+
+  if (delayMinMsInput) {
+    delayMinMsInput.value = String(settings.delayMinMs);
+  }
+  if (delayMaxMsInput) {
+    delayMaxMsInput.value = String(settings.delayMaxMs);
+  }
+  if (stagnantLimitInput) {
+    stagnantLimitInput.value = String(settings.stagnantLimit);
+  }
+}
+
+const debouncedSaveSettings = debounce(async () => {
+  const settings: Partial<ExtensionSettings> = {};
+
+  if (delayMinMsInput?.value) {
+    const val = Number(delayMinMsInput.value);
+    if (Number.isFinite(val)) {
+      settings.delayMinMs = clampNumber(val, 0, 120000);
+    }
+  }
+  if (delayMaxMsInput?.value) {
+    const val = Number(delayMaxMsInput.value);
+    if (Number.isFinite(val)) {
+      settings.delayMaxMs = clampNumber(val, 0, 120000);
+    }
+  }
+  if (stagnantLimitInput?.value) {
+    const val = Number(stagnantLimitInput.value);
+    if (Number.isFinite(val)) {
+      settings.stagnantLimit = clampNumber(Math.floor(val), 1, 50);
+    }
+  }
+
+  await saveSettings(settings);
+}, 500);
+
+function setupSettingsListeners(): void {
+  delayMinMsInput?.addEventListener("input", debouncedSaveSettings);
+  delayMaxMsInput?.addEventListener("input", debouncedSaveSettings);
+  stagnantLimitInput?.addEventListener("input", debouncedSaveSettings);
+}
+
+// ============================================================================
+// Status Display
+// ============================================================================
 
 async function refreshStatus(): Promise<void> {
   if (!statusEl) return;
-  const res = (await sendMessage<ExtensionStatus>({ type: 'UI_GET_STATUS' })) as ExtensionStatus;
+  const res = (await sendMessage<ExtensionStatus>({ type: "UI_GET_STATUS" })) as ExtensionStatus;
   if (!res.ok || !res.status) {
-    statusEl.textContent = `Error: ${res.error || 'unknown'}`;
+    statusEl.textContent = `Error: ${res.error || "unknown"}`;
     return;
   }
 
   const s = res.status;
 
   statusEl.textContent = [
-    `State: ${s.state}${s.running ? ' (running)' : ''}`,
+    `State: ${s.state}${s.running ? " (running)" : ""}`,
     s.message ? `Message: ${s.message}` : null,
     `Pages: ${s.pages}`,
     `Tweets: ${s.tweets}`,
     `Bookmarks: ${s.bookmarks}`,
-    `Cursor: ${s.lastCursor || '(null)'}`,
-    `Updated: ${s.updatedAt || '(none)'}`,
+    `Cursor: ${s.lastCursor || "(null)"}`,
+    `Updated: ${s.updatedAt || "(none)"}`,
   ]
     .filter(Boolean)
-    .join('\n');
+    .join("\n");
 
   if (startBtn) startBtn.disabled = s.running;
   if (stopBtn) stopBtn.disabled = !s.running;
@@ -73,18 +135,22 @@ async function refreshPhase2Status(): Promise<void> {
 
   try {
     const res = await sendMessage<{ ok: boolean; stats?: ParentQueueStats }>({
-      type: 'UI_GET_PARENT_QUEUE_STATS',
+      type: "UI_GET_PARENT_QUEUE_STATS",
     });
     if (res.ok && res.stats) {
       const { pending, fetched, failed } = res.stats;
       phase2StatusEl.textContent = `Pending: ${pending} | Fetched: ${fetched} | Failed: ${failed}`;
     } else {
-      phase2StatusEl.textContent = 'Queue stats unavailable';
+      phase2StatusEl.textContent = "Queue stats unavailable";
     }
   } catch {
-    phase2StatusEl.textContent = 'Error loading queue stats';
+    phase2StatusEl.textContent = "Error loading queue stats";
   }
 }
+
+// ============================================================================
+// Start Options
+// ============================================================================
 
 function getStartOptions(): { delayMinMs: number; delayMaxMs: number; stagnantLimit: number } {
   const delayMinMsRaw = delayMinMsInput?.value ? Number(delayMinMsInput.value) : 2000;
@@ -102,33 +168,52 @@ function getStartOptions(): { delayMinMs: number; delayMaxMs: number; stagnantLi
   };
 }
 
-startBtn?.addEventListener('click', async () => {
+// ============================================================================
+// Event Handlers
+// ============================================================================
+
+startBtn?.addEventListener("click", async () => {
   const options = getStartOptions();
-  await sendMessage({ type: 'UI_START', payload: { options } });
+  await sendMessage({ type: "UI_START", payload: { options } });
   await refreshStatus();
 });
 
-stopBtn?.addEventListener('click', async () => {
-  await sendMessage({ type: 'UI_STOP' });
+stopBtn?.addEventListener("click", async () => {
+  await sendMessage({ type: "UI_STOP" });
   await refreshStatus();
 });
 
-
-exportTweetsBtn?.addEventListener('click', async () => {
-  await sendMessage({ type: 'UI_EXPORT', payload: { kind: 'tweets' } });
+exportTweetsBtn?.addEventListener("click", async () => {
+  await sendMessage({ type: "UI_EXPORT", payload: { kind: "tweets" } });
 });
 
-exportBookmarksBtn?.addEventListener('click', async () => {
-  await sendMessage({ type: 'UI_EXPORT', payload: { kind: 'bookmarks' } });
+exportBookmarksBtn?.addEventListener("click", async () => {
+  await sendMessage({ type: "UI_EXPORT", payload: { kind: "bookmarks" } });
 });
 
-clearBtn?.addEventListener('click', async () => {
-  await sendMessage({ type: 'UI_CLEAR' });
+clearBtn?.addEventListener("click", async () => {
+  await sendMessage({ type: "UI_CLEAR" });
   await refreshStatus();
 });
 
+// ============================================================================
+// Initialization
+// ============================================================================
+
+// Load settings and setup listeners on DOMContentLoaded
+document.addEventListener("DOMContentLoaded", async () => {
+  await loadAndApplySettings();
+  setupSettingsListeners();
+  await refreshStatus();
+});
+
+// Periodic status refresh
 setInterval(() => {
   void refreshStatus();
 }, 1000);
 
-void refreshStatus();
+// Initial status refresh (in case DOMContentLoaded already fired)
+void loadAndApplySettings().then(() => {
+  setupSettingsListeners();
+  void refreshStatus();
+});
